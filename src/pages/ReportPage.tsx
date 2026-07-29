@@ -1,0 +1,587 @@
+import { useState } from 'react';
+import { clsx } from 'clsx';
+import { Download, FileJson, FileText, Mail, Printer, ShieldAlert } from 'lucide-react';
+import { PageHeader } from '../components/layout/PageHeader';
+import { RiskGauge } from '../components/ui/RiskGauge';
+import { RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
+import { AnnotatedImageGrid } from '../components/AnnotatedImage';
+import { CATEGORY_LABELS, DECISION_LABELS, isReviewStale, reasonLabel } from '../types/assessment';
+import type { FindingCategory, PropertyAssessment } from '../types/assessment';
+import type { HistoryEntry, PropertyRecord } from '../types/platform';
+import type { RiskResult } from '../utils/risk';
+import type { AssessmentSummary } from '../utils/summary';
+import { formatDistance } from '../utils/distance';
+import { CURRENT_INSPECTOR } from '../data/demoData';
+
+interface ReportPageProps {
+  property: PropertyRecord;
+  assessment: PropertyAssessment;
+  risk: RiskResult;
+  summary: AssessmentSummary;
+  history: HistoryEntry[];
+  analysedAt: string | null;
+  onExportJson: () => void;
+  onExportCsv: () => void;
+}
+
+type OutputTab = 'determination' | 'notice';
+
+export const ReportPage = ({
+  property,
+  assessment,
+  risk,
+  summary,
+  history,
+  analysedAt,
+  onExportJson,
+  onExportCsv,
+}: ReportPageProps) => {
+  const [output, setOutput] = useState<OutputTab>('determination');
+
+  const findings = assessment.aiFindings;
+  const categories = findings ? (Object.keys(findings) as FindingCategory[]) : [];
+  const reportId = `CCA-${assessment.id.slice(-6)}`;
+  const issued = new Date().toLocaleString();
+  const issuedDate = new Date().toLocaleDateString();
+
+  const nearestRecord = assessment.wellMatch?.records.find((r) => r.distanceMeters !== undefined);
+  const inspectorNotes = categories
+    .map((c) => ({ category: c, note: assessment.reviews[c].note.trim() }))
+    .filter((n) => n.note.length > 0);
+
+  return (
+    <>
+      <div className="no-print">
+        <PageHeader
+          title="Assessment Determination"
+          subtitle={`${reportId} · ${property.address}`}
+          meta={
+            <>
+              <RiskBadge tier={risk.tier} />
+              <StatusBadge tone="neutral">Issued {issued}</StatusBadge>
+              <StatusBadge tone="ai">Preview — not yet filed</StatusBadge>
+            </>
+          }
+          actions={
+            <>
+              <button type="button" className="btn btn-ghost" onClick={onExportJson}>
+                <FileJson size={15} />
+                Export JSON
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onExportCsv}>
+                <Download size={15} />
+                Export CSV
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={() => window.print()}
+                title="Opens the browser print dialog — choose “Save as PDF”"
+              >
+                <Printer size={16} />
+                Generate PDF
+              </button>
+            </>
+          }
+        />
+      </div>
+
+      {/*
+        Two outputs, not one. A utility does not file a nine-section PDF for a
+        single-family home — it records a determination internally and sends the
+        customer a letter. Both are printed from here.
+      */}
+      <div className="tabbar no-print" role="tablist" aria-label="Output">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={output === 'determination'}
+          className={clsx('tab', output === 'determination' && 'is-active')}
+          onClick={() => setOutput('determination')}
+        >
+          <FileText size={15} />
+          Assessment Determination
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={output === 'notice'}
+          className={clsx('tab', output === 'notice' && 'is-active')}
+          onClick={() => setOutput('notice')}
+        >
+          <Mail size={15} />
+          Customer Notice
+        </button>
+      </div>
+
+      {output === 'notice' && (
+        <CustomerNotice
+          property={property}
+          risk={risk}
+          reportId={reportId}
+          issuedDate={issuedDate}
+        />
+      )}
+
+      {/* ------------------------- The document ------------------------- */}
+      <article
+        className="report"
+        id="assessment-report"
+        style={output === 'notice' ? { display: 'none' } : undefined}
+      >
+        <header className="report-head">
+          <div className="report-brand">
+            <img src="/powerconnect-logo.png" alt="PowerConnect.AI" className="report-logo" />
+            <div>
+              <p className="report-kicker">Residential Cross-Connection Control</p>
+              <h2>Assessment Determination</h2>
+            </div>
+          </div>
+          <dl className="report-ref">
+            <div>
+              <dt>Report</dt>
+              <dd className="mono">{reportId}</dd>
+            </div>
+            <div>
+              <dt>Issued</dt>
+              <dd className="mono">{issued}</dd>
+            </div>
+            <div>
+              <dt>Inspector</dt>
+              <dd>
+                {CURRENT_INSPECTOR.name} · <span className="mono">{CURRENT_INSPECTOR.badge}</span>
+              </dd>
+            </div>
+          </dl>
+        </header>
+
+        {/* 1 — Property information */}
+        <section className="report-section">
+          <h3>1. Property Information</h3>
+          <dl className="report-grid">
+            <div>
+              <dt>Address</dt>
+              <dd>{assessment.address || property.address}</dd>
+            </div>
+            <div>
+              <dt>Parcel number</dt>
+              <dd className="mono">{property.parcelNumber}</dd>
+            </div>
+            <div>
+              <dt>Water district</dt>
+              <dd>{property.waterDistrict}</dd>
+            </div>
+            <div>
+              <dt>Service account</dt>
+              <dd className="mono">{property.serviceAccount}</dd>
+            </div>
+            <div>
+              <dt>Coordinates</dt>
+              <dd className="mono">
+                {assessment.latitude?.toFixed(6) ?? '—'}, {assessment.longitude?.toFixed(6) ?? '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Property type</dt>
+              <dd>{property.propertyType}</dd>
+            </div>
+            <div>
+              <dt>Year built</dt>
+              <dd className="mono">{property.yearBuilt ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Last inspection</dt>
+              <dd className="mono">{property.lastInspection ?? 'None on file'}</dd>
+            </div>
+          </dl>
+        </section>
+
+        {/* 2 — Overall risk */}
+        <section className="report-section report-risk">
+          <h3>2. Overall Risk Determination</h3>
+          <div className="report-riskrow">
+            <RiskGauge score={risk.score} tier={risk.tier} size={150} />
+            <div>
+              <p className="report-riskhead">{risk.headline}</p>
+              {risk.activeFactors.length > 0 ? (
+                <ul className="report-reasons">
+                  {risk.activeFactors.map((f) => (
+                    <li key={f.id}>
+                      <b>{f.label}</b>
+                      <span>+{f.impact}</span>
+                      <p>{f.detail}</p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="report-note">No hazard indicators were triggered for this parcel.</p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* 3 — AI summary */}
+        <section className="report-section">
+          <h3>3. AI Assessment Summary</h3>
+          <p className="report-lead">{summary.headline}</p>
+          {summary.detail.map((line) => (
+            <p key={line} className="report-body">
+              {line}
+            </p>
+          ))}
+          <p className="report-note">
+            Generated from GPT-4o vision output
+            {analysedAt ? ` on ${new Date(analysedAt).toLocaleString()}` : ''}. Advisory only.
+          </p>
+        </section>
+
+        {/* 4 — Detected assets */}
+        <section className="report-section">
+          <h3>4. Detected Assets & Inspector Determination</h3>
+          <div className="tablewrap">
+            <table className="dt report-table">
+              <thead>
+                <tr>
+                  <th>Asset category</th>
+                  <th>AI finding</th>
+                  <th>Confidence</th>
+                  <th>Count</th>
+                  <th>Inspector decision</th>
+                  <th>Decided</th>
+                </tr>
+              </thead>
+              <tbody>
+                {findings ? (
+                  categories.map((c) => {
+                    const d = findings[c];
+                    const r = assessment.reviews[c];
+                    const stale = isReviewStale(r, d);
+                    return (
+                      <tr key={c}>
+                        <td className="cell-strong">{CATEGORY_LABELS[c]}</td>
+                        <td>{d.detected ? 'Detected' : 'Not detected'}</td>
+                        <td className="mono">{Math.round(d.confidence * 100)}%</td>
+                        <td className="mono">{c === 'meters' ? findings.meters.count : '—'}</td>
+                        <td>
+                          <span className={`decision d-${r.status}`}>
+                            {DECISION_LABELS[r.status]}
+                          </span>
+                          {r.reasonCode && (
+                            <span className="decision-reason">{reasonLabel(r.reasonCode)}</span>
+                          )}
+                          {stale && <span className="decision-stale">stale</span>}
+                        </td>
+                        <td className="mono">
+                          {r.decidedAt ? new Date(r.decidedAt).toLocaleDateString() : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={6}>No AI findings recorded.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {findings && (
+            <div className="report-modelnotes">
+              {categories
+                .filter((c) => findings[c].notes.trim().length > 0)
+                .map((c) => (
+                  <p key={c}>
+                    <b>{CATEGORY_LABELS[c]}:</b> {findings[c].notes}
+                  </p>
+                ))}
+            </div>
+          )}
+        </section>
+
+        {/* 5 — Registry */}
+        <section className="report-section">
+          <h3>5. Government Well Registry</h3>
+          {assessment.wellMatch ? (
+            <>
+              <dl className="report-grid">
+                <div>
+                  <dt>Registry</dt>
+                  <dd>{assessment.wellMatch.source}</dd>
+                </div>
+                <div>
+                  <dt>Result</dt>
+                  <dd>
+                    {assessment.wellMatch.matched
+                      ? `${assessment.wellMatch.recordCount} record(s) within ~1 mile`
+                      : 'No records within ~1 mile'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Nearest record</dt>
+                  <dd className="mono">
+                    {nearestRecord?.distanceMeters !== undefined
+                      ? formatDistance(nearestRecord.distanceMeters)
+                      : '—'}
+                  </dd>
+                </div>
+              </dl>
+              <p className="report-note">{assessment.wellMatch.caveat}</p>
+            </>
+          ) : (
+            <p className="report-body">No registry lookup was run for this assessment.</p>
+          )}
+        </section>
+
+        {/* 6 — Annotated imagery */}
+        <section className="report-section report-imagery">
+          {/* Not "Annotated" — the overlays were removed because the model
+              returns no coordinates. The heading should not promise them. */}
+          <h3>6. Property Imagery</h3>
+          <AnnotatedImageGrid images={assessment.images} findings={findings} />
+        </section>
+
+        {/* 7 — Inspector notes */}
+        <section className="report-section">
+          <h3>7. Inspector Notes</h3>
+          {inspectorNotes.length === 0 ? (
+            <p className="report-body">No inspector notes were recorded for this assessment.</p>
+          ) : (
+            <ul className="report-notes">
+              {inspectorNotes.map((n) => (
+                <li key={n.category}>
+                  <b>{CATEGORY_LABELS[n.category]}</b>
+                  <p>{n.note}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* 8 — Recommendation */}
+        <section className="report-section report-reco">
+          <h3>8. Recommendation</h3>
+          <div className="report-recobox">
+            <ShieldAlert size={18} />
+            <div>
+              <p className="report-recotier">
+                Overall risk: <b>{risk.tier}</b> ({risk.score}/100)
+              </p>
+              <p>{risk.recommendation}</p>
+            </div>
+          </div>
+        </section>
+
+        {/* 9 — Prior history */}
+        {history.length > 0 && (
+          <section className="report-section">
+            <h3>9. Prior Inspection History</h3>
+            <div className="tablewrap">
+              <table className="dt report-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Status</th>
+                    <th>Inspector</th>
+                    <th>Risk</th>
+                    <th>AI confidence</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((h) => (
+                    <tr key={h.id}>
+                      <td className="mono">{h.date}</td>
+                      <td>{h.status}</td>
+                      <td>{h.inspector}</td>
+                      <td>{h.risk}</td>
+                      <td className="mono">{Math.round(h.aiConfidence * 100)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        <footer className="report-foot">
+          <p>
+            <b>Proof of concept.</b> This report was produced by an AI-assisted assessment tool and
+            is advisory only. Asset detections are model assertions based on supplied imagery, not a
+            site survey. Confidence values are uncalibrated self-reports. Registry results reflect
+            the coverage and accuracy of the source dataset. A certified cross-connection control
+            specialist must make the final determination.
+          </p>
+          <p className="mono">
+            {reportId} · {property.parcelNumber} · Generated {issued}
+          </p>
+        </footer>
+      </article>
+
+      <div className="dash-cta no-print">
+        <div>
+          <h3>Export this determination</h3>
+          <p>
+            PDF renders this document through the browser print dialog. JSON carries the complete
+            record including every inspector decision; CSV gives one row per asset category.
+          </p>
+        </div>
+        <div className="btnrow">
+          <button type="button" className="btn btn-soft" onClick={onExportJson}>
+            <FileJson size={15} />
+            JSON
+          </button>
+          <button type="button" className="btn btn-soft" onClick={onExportCsv}>
+            <Download size={15} />
+            CSV
+          </button>
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => window.print()}>
+            <Printer size={16} />
+            Generate PDF
+          </button>
+        </div>
+      </div>
+    </>
+  );
+};
+
+// ---------------------------------------------------------------------------
+
+interface CustomerNoticeProps {
+  property: PropertyRecord;
+  risk: RiskResult;
+  reportId: string;
+  issuedDate: string;
+}
+
+/**
+ * The customer-facing output.
+ *
+ * This — not the internal determination — is what a residential customer
+ * actually receives. It is written in plain language, states what is required
+ * of them, and deliberately never mentions the AI: the utility is making the
+ * determination and the utility is accountable for it.
+ */
+const CustomerNotice = ({ property, risk, reportId, issuedDate }: CustomerNoticeProps) => {
+  const actionRequired = risk.tier !== 'LOW';
+
+  return (
+    <article className="report notice-letter" id="customer-notice">
+      <header className="report-head">
+        <div className="report-brand">
+          <img src="/powerconnect-logo.png" alt="" className="report-logo" />
+          <div>
+            <p className="report-kicker">{property.waterDistrict}</p>
+            <h2>Cross-Connection Control Notice</h2>
+          </div>
+        </div>
+        <dl className="report-ref">
+          <div>
+            <dt>Reference</dt>
+            <dd className="mono">{reportId}</dd>
+          </div>
+          <div>
+            <dt>Date</dt>
+            <dd className="mono">{issuedDate}</dd>
+          </div>
+          <div>
+            <dt>Account</dt>
+            <dd className="mono">{property.serviceAccount}</dd>
+          </div>
+        </dl>
+      </header>
+
+      <section className="letter-body">
+        <p className="letter-address">
+          The Property Owner / Occupier
+          <br />
+          {property.address}
+        </p>
+
+        <p className="letter-re">
+          <b>Re: Cross-connection control survey — {property.parcelNumber}</b>
+        </p>
+
+        <p>Dear Customer,</p>
+
+        <p>
+          As part of our obligation to protect the public drinking water supply, {property.waterDistrict}{' '}
+          periodically reviews properties for <b>cross-connections</b> — any point where water from a
+          source other than our mains could flow back into the public supply.
+        </p>
+
+        {actionRequired ? (
+          <>
+            <p>
+              We have completed a review of your property and identified{' '}
+              <b>
+                {risk.activeFactors.length} matter
+                {risk.activeFactors.length === 1 ? '' : 's'}
+              </b>{' '}
+              we would like to verify with you:
+            </p>
+            <ul className="letter-list">
+              {risk.activeFactors.slice(0, 4).map((f) => (
+                <li key={f.id}>{f.label}</li>
+              ))}
+            </ul>
+            <p>
+              <b>What we need from you.</b>{' '}
+              {risk.tier === 'CRITICAL'
+                ? 'A certified specialist will contact you within 10 business days to arrange a site survey. Please ensure access to your water meter and any outdoor plumbing.'
+                : risk.tier === 'HIGH'
+                  ? 'We will contact you within 30 days to arrange a site survey. Please ensure access to your water meter and any outdoor plumbing.'
+                  : 'Please complete and return the enclosed cross-connection survey within 30 days. A site visit may follow.'}
+            </p>
+            {risk.requiredProtection && (
+              <p>
+                Depending on what the survey finds, a backflow prevention assembly may be required at
+                your service connection. Where one is required, the indicated class for a property of
+                this type is <b>{risk.requiredProtection}</b>. Installation and annual testing are the
+                property owner’s responsibility under our cross-connection control ordinance.
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              We have completed a review of your property and{' '}
+              <b>no further action is required at this time</b>. Your property will be reviewed again
+              as part of our standard re-assessment cycle.
+            </p>
+            <p>
+              If you install a private well, irrigation system, swimming pool, or any other water
+              source or storage on the property, you must notify us. These can create a
+              cross-connection and may require a backflow prevention assembly.
+            </p>
+          </>
+        )}
+
+        <p>
+          If you believe this notice has been sent in error, or you would like to discuss it, please
+          contact our Cross-Connection Control team quoting reference{' '}
+          <span className="mono">{reportId}</span>.
+        </p>
+
+        <p className="letter-sign">
+          Yours sincerely,
+          <br />
+          <b>{CURRENT_INSPECTOR.name}</b>
+          <br />
+          {CURRENT_INSPECTOR.role}
+          <br />
+          <span className="mono">{CURRENT_INSPECTOR.badge}</span> · {property.waterDistrict}
+        </p>
+      </section>
+
+      <footer className="report-foot">
+        <p>
+          This notice concerns the protection of the public water supply and is issued under the
+          utility’s adopted cross-connection control ordinance. Retain it for your records.
+        </p>
+        <p className="mono">
+          {reportId} · {property.serviceAccount} · {issuedDate}
+        </p>
+      </footer>
+    </article>
+  );
+};

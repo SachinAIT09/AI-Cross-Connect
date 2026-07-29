@@ -1,0 +1,563 @@
+import {
+  AlertTriangle,
+  Building2,
+  CalendarClock,
+  Camera,
+  Car,
+  CheckCircle2,
+  Crosshair,
+  Droplets,
+  Hash,
+  History,
+  Loader2,
+  MapPin,
+  Play,
+  Satellite,
+  ShieldAlert,
+  Waves,
+} from 'lucide-react';
+import { clsx } from 'clsx';
+import { PageHeader } from '../components/layout/PageHeader';
+import { SectionCard } from '../components/ui/SectionCard';
+import { AssessmentStatusBadge, RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
+import { ImageUpload } from '../components/ImageUpload';
+import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
+import { WellMatchPanel } from '../components/WellMatchPanel';
+import { Notice } from '../components/Notice';
+import { ConsumptionPanel } from '../components/ConsumptionPanel';
+import { isTestOverdue } from '../utils/reconcile';
+import type { PropertyAssessment, PropertyImage } from '../types/assessment';
+import type { HistoryEntry, PropertyRecord } from '../types/platform';
+import type { WellDatasetProvider } from '../services/wellDataset';
+
+interface PropertyOverviewPageProps {
+  property: PropertyRecord;
+  assessment: PropertyAssessment;
+  history: HistoryEntry[];
+  wellProviders: WellDatasetProvider[];
+  wellProviderKey: string;
+  onWellProviderChange: (key: string) => void;
+  onAddressChange: (address: string) => void;
+  onCoordChange: (field: 'latitude' | 'longitude', value: number | null) => void;
+  onGeocode: () => void;
+  geocodeBusy: boolean;
+  /** Standalone registry lookup — available here without running the AI. */
+  onLookupWells: () => void;
+  wellLookupBusy: boolean;
+  /** True when the dropdown no longer matches the registry that returned the results. */
+  registryStale: boolean;
+  onAddImage: (image: PropertyImage) => void;
+  onRemoveImage: (id: string) => void;
+  onStart: () => void;
+}
+
+export const PropertyOverviewPage = ({
+  property,
+  assessment,
+  history,
+  wellProviders,
+  wellProviderKey,
+  onWellProviderChange,
+  onAddressChange,
+  onCoordChange,
+  onGeocode,
+  geocodeBusy,
+  onLookupWells,
+  wellLookupBusy,
+  registryStale,
+  onAddImage,
+  onRemoveImage,
+  onStart,
+}: PropertyOverviewPageProps) => {
+  const hasCoords = assessment.latitude !== null && assessment.longitude !== null;
+  const imageCount = assessment.images.length;
+  const canStart = imageCount > 0 && hasCoords;
+  const wellMatch = assessment.wellMatch;
+  const cis = property.cis;
+  const testOverdue = isTestOverdue(cis);
+  const consumptionFlagged = property.consumption.signal === 'possible-auxiliary';
+
+  const bySource = (source: PropertyImage['sourceType']) =>
+    assessment.images.filter((i) => i.sourceType === source).length;
+
+  const selectedProvider = wellProviders.find((p) => p.key === wellProviderKey);
+
+  return (
+    <>
+      <PageHeader
+        title={property.address}
+        subtitle={`${property.propertyType} · ${property.waterDistrict}`}
+        meta={
+          <>
+            <AssessmentStatusBadge status={property.assessmentStatus} />
+            {property.riskTier && <RiskBadge tier={property.riskTier} />}
+            <StatusBadge tone="neutral">
+              <Hash size={12} />
+              {property.parcelNumber}
+            </StatusBadge>
+          </>
+        }
+      />
+
+      {/* Registry state is visible from the moment coordinates exist — it does
+          not wait on the AI run. */}
+      {/*
+        REMOVED: a four-tile KPI strip.
+        On a freshly opened parcel three of the four read "0", "Idle" and "—" —
+        a headline row announcing that nothing has happened yet. Each figure was
+        also already on screen: coordinates in the Location card, image count in
+        the Imagery card's badge, registry state in the Well Registry Results
+        badge. A summary that only repeats what sits directly beneath it costs a
+        screenful of attention and returns nothing.
+      */}
+
+      {/*
+        A failed registry lookup used to surface only as a toast, which
+        disappears after 2.6s — look away and the failure is invisible while the
+        KPI still reads "Idle". Network failures need a banner that persists
+        until the user acts on it.
+      */}
+      {assessment.error && (
+        <div className="notice notice-danger">
+          <ShieldAlert size={16} />
+          <div>
+            <strong>Lookup failed</strong>
+            <div>{assessment.error}</div>
+          </div>
+          <div className="btnrow" style={{ marginLeft: 'auto' }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-soft"
+              onClick={onLookupWells}
+              disabled={wellLookupBusy || !hasCoords}
+            >
+              {wellLookupBusy ? <Loader2 size={13} className="spin" /> : <Waves size={13} />}
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {wellMatch && (
+        <Notice
+          icon={<CheckCircle2 size={16} />}
+          title={wellMatch.source}
+          detail={
+            wellMatch.matched
+              ? `${wellMatch.recordCount} nearby record(s) found.`
+              : 'No records matched in the selected region.'
+          }
+        />
+      )}
+
+      {/*
+        The "assessment not ready" notice used to sit here, and a duplicate
+        Start button sat in the page header. Both are gone: the launch strip at
+        the foot of the Property Imagery card states readiness and carries the
+        action, in the one place where the missing prerequisite is fixed. Three
+        copies of the same message competed for attention and none of them was
+        next to the upload zone.
+      */}
+      <div className="overview-grid">
+        {/* -------------------------- Record -------------------------- */}
+        <SectionCard
+          title="Property Record"
+          subtitle="Parcel details from the utility system of record"
+          icon={<Building2 size={16} />}
+        >
+          <dl className="datalist">
+            <div>
+              <dt>Property address</dt>
+              <dd>{property.address}</dd>
+            </div>
+            <div>
+              <dt>Parcel number</dt>
+              <dd className="mono">{property.parcelNumber}</dd>
+            </div>
+            <div>
+              <dt>Water district</dt>
+              <dd>{property.waterDistrict}</dd>
+            </div>
+            <div>
+              <dt>Service account</dt>
+              <dd className="mono">{property.serviceAccount}</dd>
+            </div>
+            <div>
+              <dt>Property type</dt>
+              <dd>{property.propertyType}</dd>
+            </div>
+            <div>
+              <dt>Year built</dt>
+              <dd className="mono">{property.yearBuilt ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Lot size</dt>
+              <dd className="mono">
+                {property.lotSizeAcres !== null ? `${property.lotSizeAcres} acre` : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Assessment status</dt>
+              <dd>
+                <AssessmentStatusBadge status={property.assessmentStatus} />
+              </dd>
+            </div>
+            <div>
+              <dt>Last inspection</dt>
+              <dd className="mono">
+                {property.lastInspection ?? 'No prior inspection on file'}
+              </dd>
+            </div>
+          </dl>
+
+          {/*
+            The utility already owns these facts. Showing them here — before any
+            model runs — is what stops the AI being asked to guess at data the
+            client can look up.
+          */}
+          <div className="cisblock">
+            <p className="riskpanel-label">System of record</p>
+            <dl className="datalist">
+              <div>
+                <dt>Metered services</dt>
+                <dd>
+                  {cis.meterCount === 0
+                    ? 'None on file'
+                    : `${cis.meterCount} · ${cis.meterSerials.join(', ')}`}
+                </dd>
+              </div>
+              <div>
+                <dt>Backflow assembly</dt>
+                <dd>
+                  {cis.backflowAssembly.present ? (
+                    <>
+                      {cis.backflowAssembly.type} · installed {cis.backflowAssembly.installedOn}
+                      <span className={clsx('cis-test', testOverdue && 'is-overdue')}>
+                        {testOverdue
+                          ? `Test overdue since ${cis.backflowAssembly.testDueOn}`
+                          : `Tested ${cis.backflowAssembly.lastTested} · next due ${cis.backflowAssembly.testDueOn}`}
+                      </span>
+                    </>
+                  ) : (
+                    'None on file'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Permits on file</dt>
+                <dd>
+                  {[
+                    cis.wellPermitOnFile && 'Well',
+                    cis.irrigationPermitOnFile && 'Irrigation',
+                    cis.poolPermitOnFile && 'Pool',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'None'}
+                </dd>
+              </div>
+              <div>
+                <dt>Customer survey</dt>
+                <dd className="mono">{cis.lastSurveyReturned ?? 'Never returned'}</dd>
+              </div>
+            </dl>
+          </div>
+        </SectionCard>
+
+        {/* ------------------------ Location ------------------------ */}
+        <SectionCard
+          title="Location & Registry"
+          subtitle="Coordinates drive both the parcel lookup and the well registry query"
+          icon={<Crosshair size={16} />}
+        >
+          <label className="field">
+            <span className="field-label">
+              <MapPin size={13} />
+              Address
+            </span>
+            <div className="field-row">
+              <input
+                type="text"
+                value={assessment.address}
+                onChange={(e) => onAddressChange(e.target.value)}
+                placeholder="123 Main St, Anytown"
+                className="input-focus"
+              />
+              <button
+                type="button"
+                onClick={onGeocode}
+                disabled={geocodeBusy || !assessment.address.trim()}
+                title="Look up latitude/longitude for this address"
+                className="btn btn-soft"
+              >
+                {geocodeBusy ? <Loader2 size={15} className="spin" /> : <MapPin size={15} />}
+                Geocode
+              </button>
+            </div>
+          </label>
+
+          <div className="field-pair">
+            <label className="field">
+              <span className="field-label">Latitude</span>
+              <input
+                type="number"
+                step="any"
+                value={assessment.latitude ?? ''}
+                onChange={(e) =>
+                  onCoordChange('latitude', e.target.value === '' ? null : Number(e.target.value))
+                }
+                placeholder="auto-filled, or paste your own"
+                className="input-focus"
+              />
+            </label>
+            <label className="field">
+              <span className="field-label">Longitude</span>
+              <input
+                type="number"
+                step="any"
+                value={assessment.longitude ?? ''}
+                onChange={(e) =>
+                  onCoordChange('longitude', e.target.value === '' ? null : Number(e.target.value))
+                }
+                placeholder="auto-filled, or paste your own"
+                className="input-focus"
+              />
+            </label>
+          </div>
+
+          <label className="field">
+            <span className="field-label">
+              <Waves size={13} />
+              Well registry
+            </span>
+            <div className="field-row">
+              <select
+                value={wellProviderKey}
+                onChange={(e) => onWellProviderChange(e.target.value)}
+                className="input-focus"
+              >
+                {wellProviders.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.region} — {p.name}
+                  </option>
+                ))}
+              </select>
+              {/*
+                Standalone lookup. The AI run queries the registry too, but a
+                specialist must be able to check groundwater records straight
+                after geocoding — without attaching imagery or spending a
+                model call on it.
+              */}
+              <button
+                type="button"
+                onClick={onLookupWells}
+                disabled={wellLookupBusy || !hasCoords}
+                title={
+                  hasCoords
+                    ? 'Query this registry for wells within ~1 mile'
+                    : 'Set coordinates first'
+                }
+                className="btn btn-soft"
+              >
+                {wellLookupBusy ? <Loader2 size={15} className="spin" /> : <Waves size={15} />}
+                {wellLookupBusy ? 'Checking…' : 'Check well dataset'}
+              </button>
+            </div>
+          </label>
+
+          {selectedProvider && (
+            <p className="scard-note">
+              <Droplets size={12} /> Queries {selectedProvider.name} within roughly one mile of the
+              coordinates above.
+            </p>
+          )}
+
+          {geocodeBusy && <p className="scard-note">Looking up coordinates…</p>}
+        </SectionCard>
+
+        {/* ------------------- Consumption history ------------------- */}
+        <SectionCard
+          title="Consumption History"
+          subtitle="24 months of metered usage against comparable lots in the same district"
+          icon={<Droplets size={16} />}
+          className="overview-consumption"
+          actions={
+            <StatusBadge tone={consumptionFlagged ? 'warn' : 'ok'}>
+              {consumptionFlagged ? 'Auxiliary supply suspected' : 'Pattern normal'}
+            </StatusBadge>
+          }
+        >
+          <ConsumptionPanel
+            consumption={property.consumption}
+            lotSizeAcres={property.lotSizeAcres}
+          />
+        </SectionCard>
+
+        {/* --------------------- Registry results --------------------- */}
+        {wellMatch && (
+          <SectionCard
+            title="Well Registry Results"
+            subtitle={`${selectedProvider?.name ?? 'Registry'} · within roughly one mile of these coordinates`}
+            icon={<Waves size={16} />}
+            className="overview-wells"
+            actions={
+              <StatusBadge tone={registryStale ? 'warn' : wellMatch.matched ? 'warn' : 'ok'}>
+                {registryStale
+                  ? 'Out of date'
+                  : wellMatch.matched
+                    ? `${wellMatch.recordCount} record(s)`
+                    : 'No records'}
+              </StatusBadge>
+            }
+          >
+            {/*
+              The results below came from whichever registry was selected when
+              the lookup ran. If the selection has changed since, say so — an
+              earlier revision left one region's data on screen under another
+              region's label with nothing marking the mismatch.
+            */}
+            {registryStale && (
+              <div className="notice notice-info">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>These results are from a different registry</strong>
+                  <div>
+                    Shown below: <b>{wellMatch.source}</b>. The selector now reads{' '}
+                    <b>{selectedProvider?.name ?? 'another registry'}</b>. Re-run the lookup to
+                    refresh.
+                  </div>
+                </div>
+                <div className="btnrow" style={{ marginLeft: 'auto' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-soft"
+                    onClick={onLookupWells}
+                    disabled={wellLookupBusy || !hasCoords}
+                  >
+                    {wellLookupBusy ? <Loader2 size={13} className="spin" /> : <Waves size={13} />}
+                    Re-run lookup
+                  </button>
+                </div>
+              </div>
+            )}
+            <WellMatchPanel match={wellMatch} />
+          </SectionCard>
+        )}
+
+        {/* ------------------------ Imagery ------------------------ */}
+        <SectionCard
+          title="Property Imagery"
+          subtitle="Everything attached here is analysed together in a single model request"
+          icon={<Camera size={16} />}
+          className="overview-imagery"
+          actions={
+            <StatusBadge tone={imageCount > 0 ? 'ok' : 'warn'}>
+              {imageCount} attached
+            </StatusBadge>
+          }
+        >
+          <div className="imagery-strip">
+            <ImageryStat
+              icon={<Satellite size={15} />}
+              label="Satellite image"
+              count={bySource('satellite')}
+              expected={property.imagery.satellite}
+            />
+            <ImageryStat
+              icon={<Car size={15} />}
+              label="Street view"
+              count={bySource('street_view')}
+              expected={property.imagery.streetView}
+            />
+            <ImageryStat
+              icon={<Camera size={15} />}
+              label="Drive-by images"
+              count={bySource('drive_by')}
+              expected={property.imagery.driveBy > 0}
+            />
+          </div>
+
+          <ImageUpload
+            images={assessment.images}
+            onAdd={onAddImage}
+            onRemove={onRemoveImage}
+          />
+
+          {/*
+            The action lives here rather than in a banner at the foot of the
+            page, because imagery is the prerequisite it depends on. Attaching
+            the last photo and having "Start" appear directly beneath it is the
+            whole interaction; a stranded CTA below the history panel made the
+            user scroll away from what they had just done to act on it.
+          */}
+          <div className="imagery-launch">
+            <div className="imagery-launch-copy">
+              <strong>{canStart ? 'Ready to assess' : 'Not ready yet'}</strong>
+              <p>
+                {canStart
+                  ? `${imageCount} image${imageCount === 1 ? '' : 's'} attached. The vision model and the ${selectedProvider?.region ?? 'selected'} registry run together.`
+                  : imageCount === 0
+                    ? 'Attach at least one image above to enable the assessment.'
+                    : 'Set a latitude and longitude — the registry lookup needs coordinates.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-lg"
+              onClick={onStart}
+              disabled={!canStart}
+              title={
+                canStart
+                  ? 'Run the vision model and registry lookup'
+                  : imageCount === 0
+                    ? 'Attach at least one image to start'
+                    : 'Set coordinates to start'
+              }
+            >
+              <Play size={17} />
+              Start AI Assessment
+            </button>
+          </div>
+        </SectionCard>
+
+        {/* ------------------------ History ------------------------ */}
+        <SectionCard
+          title="Assessment History"
+          subtitle="Previous inspections recorded against this parcel"
+          icon={<History size={16} />}
+          className="overview-history"
+          actions={
+            <StatusBadge tone="neutral">
+              <CalendarClock size={12} />
+              {history.length} record{history.length === 1 ? '' : 's'}
+            </StatusBadge>
+          }
+        >
+          <AssessmentHistoryPanel entries={history} />
+        </SectionCard>
+      </div>
+    </>
+  );
+};
+
+interface ImageryStatProps {
+  icon: React.ReactNode;
+  label: string;
+  count: number;
+  expected: boolean;
+}
+
+const ImageryStat = ({ icon, label, count, expected }: ImageryStatProps) => (
+  <div className={`imagery-stat ${count > 0 ? 'is-present' : expected ? 'is-expected' : 'is-absent'}`}>
+    <span className="imagery-icon">{icon}</span>
+    <div>
+      <strong>{label}</strong>
+      <span>
+        {count > 0
+          ? `${count} attached`
+          : expected
+            ? 'Available — not yet attached'
+            : 'Not available for this parcel'}
+      </span>
+    </div>
+  </div>
+);
