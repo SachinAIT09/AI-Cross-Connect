@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import type { AssessmentFindings, PropertyImage } from '../types/assessment';
 import { EMPTY_FINDINGS } from '../types/assessment';
 
-const apiKey = import.meta.env.VITE_OPENAI_API_KEY;
+const apiKey = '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';
 
 // NOTE: dangerouslyAllowBrowser ships this key to every client. Fine for a
 // local POC demo; proxy through a backend before sharing this build with anyone.
