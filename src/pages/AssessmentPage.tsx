@@ -69,6 +69,8 @@ interface AssessmentPageProps {
   onUndoCategory: (category: FindingCategory) => void;
   onReviewNoteChange: (category: FindingCategory, note: string) => void;
   onContinue: () => void;
+  /** Back to the review queue, for the breadcrumb trail. */
+  onHome: () => void;
 }
 
 export const AssessmentPage = ({
@@ -91,6 +93,7 @@ export const AssessmentPage = ({
   onUndoCategory,
   onReviewNoteChange,
   onContinue,
+  onHome,
 }: AssessmentPageProps) => {
   const [tab, setTab] = useState<TabId>('review');
 
@@ -106,6 +109,11 @@ export const AssessmentPage = ({
   return (
     <>
       <PageHeader
+        crumbs={[
+          { label: 'Dashboard', onClick: onHome },
+          { label: property.address },
+          { label: 'Assessment Review' },
+        ]}
         title="Assessment Review"
         subtitle={property.address}
         meta={

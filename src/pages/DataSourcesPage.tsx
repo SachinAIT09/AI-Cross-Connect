@@ -206,7 +206,15 @@ export const DataSourcesPage = ({
                   <button
                     type="button"
                     className="dslib-remove"
-                    onClick={() => onRemoveDataset(d.id)}
+                    // Confirmed: nothing is persisted, so a removed dataset and
+                    // its validation report cannot be recovered without
+                    // re-importing the source file.
+                    onClick={() => {
+                      const ok = window.confirm(
+                        `Remove "${d.name}"?\n\n${d.rows.toLocaleString()} row(s) and their validation report will be discarded. This cannot be undone — the source file would have to be imported again.`
+                      );
+                      if (ok) onRemoveDataset(d.id);
+                    }}
                     title="Remove this dataset"
                     aria-label={`Remove ${d.name}`}
                   >

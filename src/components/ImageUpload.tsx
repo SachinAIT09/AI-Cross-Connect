@@ -21,6 +21,11 @@ const SOURCE_ICON: Record<ImageSourceType, React.ReactNode> = {
   drive_by: <Car size={14} />,
 };
 
+/** Enough for satellite + street + a couple of drive-by shots of one parcel. */
+const MAX_IMAGES = 8;
+const MAX_IMAGE_MB = 10;
+const MAX_IMAGE_BYTES = MAX_IMAGE_MB * 1024 * 1024;
+
 export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
   const [isDragging, setIsDragging] = useState(false);
   const [sourceType, setSourceType] = useState<ImageSourceType>('satellite');
@@ -31,17 +36,44 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
    * Non-images used to be dropped on the floor in silence — dragging a PDF in
    * produced no thumbnail and no message, which reads as a broken control
    * rather than a rejected file.
+   *
+   * Size and count are capped for a concrete reason: every accepted file is
+   * held in React state as a base64 data URL (~1.37x the original bytes) and
+   * then posted inline to the vision model. A handful of modern phone photos
+   * is tens of megabytes of string in memory, a visibly stalled tab, and a
+   * request the API rejects outright — which surfaced as a raw SDK error on
+   * the processing screen rather than anything a user could act on.
    */
   const processFiles = (files: FileList | File[]) => {
     const list = Array.from(files);
-    const rejected = list.filter((f) => !f.type.startsWith('image/'));
-    setRejectedNames(rejected.map((f) => f.name));
+    const rejections: string[] = [];
+    const accepted: File[] = [];
 
-    list.forEach((file) => {
-      if (!file.type.startsWith('image/')) return;
+    let slots = MAX_IMAGES - images.length;
+    for (const file of list) {
+      if (!file.type.startsWith('image/')) {
+        rejections.push(`${file.name} — not an image`);
+      } else if (file.size > MAX_IMAGE_BYTES) {
+        rejections.push(`${file.name} — over ${MAX_IMAGE_MB} MB`);
+      } else if (slots <= 0) {
+        rejections.push(`${file.name} — limit is ${MAX_IMAGES} images`);
+      } else {
+        accepted.push(file);
+        slots -= 1;
+      }
+    }
+    setRejectedNames(rejections);
+
+    accepted.forEach((file) => {
       const reader = new FileReader();
       reader.onload = (e) => {
-        const dataUrl = e.target?.result as string;
+        const dataUrl = e.target?.result;
+        // A failed read yields null here; rendering <img src={null}> produced a
+        // silently broken tile with no explanation.
+        if (typeof dataUrl !== 'string') {
+          setRejectedNames((prev) => [...prev, `${file.name} — could not be read`]);
+          return;
+        }
         onAdd({
           id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
           sourceType,
@@ -49,6 +81,10 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
           fileName: file.name,
         });
       };
+      // Without this an unreadable file (dropped network share, permission
+      // error) failed completely silently.
+      reader.onerror = () =>
+        setRejectedNames((prev) => [...prev, `${file.name} — could not be read`]);
       reader.readAsDataURL(file);
     });
   };
@@ -77,7 +113,17 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
         ))}
       </div>
 
+      {/*
+        role/tabIndex/onKeyDown, not just onClick. The file input inside is
+        display:none, which takes it out of the tab order, so before this the
+        drop zone was mouse-only — a keyboard or screen-reader user could not
+        attach an image at all, and attaching an image is a prerequisite for
+        every downstream step in the product.
+      */}
       <div
+        role="button"
+        tabIndex={0}
+        aria-label={`Add property imagery. Up to ${MAX_IMAGES} images, ${MAX_IMAGE_MB} MB each.`}
         onDragOver={(e) => {
           e.preventDefault();
           setIsDragging(true);
@@ -89,6 +135,12 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
           if (e.dataTransfer.files.length) processFiles(e.dataTransfer.files);
         }}
         onClick={() => inputRef.current?.click()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
         className={clsx(
           'relative border-2 border-dashed rounded-2xl p-8 text-center cursor-pointer transition-all card-shadow',
           isDragging
@@ -116,10 +168,24 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
         </div>
       </div>
 
+      {/*
+        Each entry now carries its own reason (wrong type / too large / over the
+        count limit / unreadable), so the heading must not assert one. It used
+        to read "Not an image, so not attached: big.jpg — over 10 MB", telling
+        the user their valid JPG was not an image and offering advice that
+        could not fix it.
+      */}
       {rejectedNames.length > 0 && (
-        <p className="searcherror" style={{ marginTop: '0.75rem' }}>
-          Not an image, so not attached: {rejectedNames.join(', ')}. Use PNG, JPG or WebP —
-          screenshots of satellite or street view are what this expects.
+        <p className="searcherror" role="alert" style={{ marginTop: '0.75rem' }}>
+          Not attached:{' '}
+          {rejectedNames.map((r, i) => (
+            <span key={r}>
+              {i > 0 && '; '}
+              {r}
+            </span>
+          ))}
+          . Up to {MAX_IMAGES} images, {MAX_IMAGE_MB} MB each — PNG, JPG or WebP screenshots of
+          satellite or street view are what this expects.
         </p>
       )}
 

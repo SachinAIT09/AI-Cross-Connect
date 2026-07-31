@@ -1,12 +1,23 @@
 import OpenAI from 'openai';
 import type { AssessmentFindings, PropertyImage } from '../types/assessment';
-import { EMPTY_FINDINGS } from '../types/assessment';
 
-const apiKey = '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';
+/**
+ * Read from the environment — never inline the literal.
+ *
+ * A previous revision hardcoded a live `sk-proj-…` key here, which Vite baked
+ * into the client bundle and which was committed to git. Anything in `.env` is
+ * at least gitignored and swappable per environment.
+ *
+ * This does NOT make the key safe: `dangerouslyAllowBrowser` still ships it to
+ * every visitor, where any DevTools user can read it out of the bundle. That is
+ * acceptable only for a local, self-hosted POC demo on a spend-capped key.
+ * Proxy through a backend before this build is hosted anywhere.
+ */
+const apiKey = import.meta.env.VITE_OPENAI_API_KEY as string | undefined;
 
 // NOTE: dangerouslyAllowBrowser ships this key to every client. Fine for a
 // local POC demo; proxy through a backend before sharing this build with anyone.
-const openai = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });
+const openai = new OpenAI({ apiKey: apiKey ?? '', dangerouslyAllowBrowser: true });
 
 const SYSTEM_PROMPT = `You are assisting a water utility with residential cross-connection
 control assessments. You will be shown one or more images of a single property (satellite
@@ -57,8 +68,19 @@ export async function analyzePropertyImages(images: PropertyImage[]): Promise<As
   if (!apiKey) {
     throw new Error('OpenAI API key is missing. Add VITE_OPENAI_API_KEY to your .env file.');
   }
+  /*
+   * Refuse rather than return EMPTY_FINDINGS.
+   *
+   * Returning the empty set here made a run with no imagery look like a
+   * *successful* assessment: the processing screen ticked "Running AI vision
+   * model" green, the assessment was stamped with an `analysedAt`, and the
+   * review screen presented four confident "not detected" findings that no
+   * model had ever been asked to produce. Fabricating a negative result is
+   * the one failure mode this product cannot have — a missed cross-connection
+   * is exactly what it exists to catch.
+   */
   if (images.length === 0) {
-    return EMPTY_FINDINGS;
+    throw new Error('Attach at least one image before running the assessment.');
   }
 
   const imageBlocks = images.map((img) => ({

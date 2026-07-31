@@ -226,7 +226,27 @@ export const FindingCard = ({
                   )}
                   {DECISION_LABELS[review.status]}
                 </p>
-                <button type="button" onClick={onUndo} className="btn btn-sm btn-ghost">
+                {/*
+                  Confirmed, because Undo is the one genuinely destructive
+                  control in the review. It clears decidedAt, decidedBy, the
+                  reason code AND the modelAsserted/modelConfidence snapshot —
+                  i.e. the signed audit record of what the specialist saw at
+                  the moment they decided. ReviewForm argues at length that
+                  bulk-decide is "a liability hazard, not a convenience";
+                  erasing a signed determination on one misclick is the same
+                  hazard pointed the other way.
+                */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const ok = window.confirm(
+                      `Undo the "${DECISION_LABELS[review.status]}" determination for ${CATEGORY_LABELS[category]}?\n\n` +
+                        'This clears the decision, the reason code, and the record of what the model asserted when it was signed. It cannot be recovered.'
+                    );
+                    if (ok) onUndo();
+                  }}
+                  className="btn btn-sm btn-ghost"
+                >
                   <RotateCcw size={13} />
                   Undo
                 </button>

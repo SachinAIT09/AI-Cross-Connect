@@ -221,8 +221,16 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
             </div>
           </div>
 
+          {/*
+            role/tabIndex/onKeyDown, not just onClick — the file input inside is
+            display:none and therefore not tabbable, so without this the zone was
+            mouse-only and a keyboard user could not import a dataset at all.
+          */}
           <div
             className={clsx('dropzone', dragging && 'is-dragging')}
+            role="button"
+            tabIndex={0}
+            aria-label="Import a dataset. Accepts CSV, TSV, XLSX or JSON."
             onDragOver={(e) => {
               e.preventDefault();
               setDragging(true);
@@ -234,6 +242,12 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
               handleFiles(e.dataTransfer.files);
             }}
             onClick={() => fileRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileRef.current?.click();
+              }
+            }}
           >
             <input
               ref={fileRef}

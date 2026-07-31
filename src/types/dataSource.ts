@@ -57,6 +57,16 @@ export interface DatasetRow {
   city: string;
   /** Populated during validation — why this row cannot be assessed yet. */
   blockedReason: string | null;
+  /**
+   * Set at build time when a coordinate pair was present but unusable, so
+   * validation can report "present but nonsense" separately from "absent" —
+   * they have completely different causes and fixes. `latitude`/`longitude`
+   * are nulled in both cases.
+   *
+   * `swapped` is the specific, very common case of lat/lng written the wrong
+   * way round, which is worth naming because the fix is one column rename.
+   */
+  coordIssue: 'out_of_range' | 'swapped' | null;
 }
 
 export interface Dataset {

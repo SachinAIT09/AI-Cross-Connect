@@ -31,8 +31,16 @@ import type { AssessmentStatus, RiskTier } from '../types/platform';
 export function parseDelimited(text: string): Record<string, string>[] {
   const clean = text.replace(/^﻿/, '');
   const headerLine = clean.slice(0, clean.indexOf('\n') === -1 ? undefined : clean.indexOf('\n'));
+  /*
+   * Sniff on a quote-stripped header, otherwise delimiters *inside* a quoted
+   * header cell are counted as separators. `"Name, Full";age` scored 2 commas
+   * and 2 semicolons, the sort picked the comma, and the whole file collapsed
+   * into a single mashed column that mapped no required fields — surfacing as
+   * an unexplained "Validation Failed".
+   */
+  const sniffLine = headerLine.replace(/"[^"]*"/g, '');
   const delimiter = [',', ';', '\t']
-    .map((d) => ({ d, n: headerLine.split(d).length }))
+    .map((d) => ({ d, n: sniffLine.split(d).length }))
     .sort((a, b) => b.n - a.n)[0].d;
 
   const rows: string[][] = [];
@@ -55,7 +63,16 @@ export function parseDelimited(text: string): Record<string, string>[] {
       }
       continue;
     }
-    if (ch === '"') {
+    /*
+     * A quote only OPENS a field when it is the field's first character.
+     * Anywhere else it is literal data — which matters enormously here,
+     * because inch marks are everyday values in this domain: `2" backflow
+     * assembly`, `5" service`. Treating any quote as an open/close toggle
+     * meant one inch mark made the quote count odd and failed the whole
+     * import, and two of them silently swallowed the delimiters between
+     * them. This is also what RFC-4180 actually specifies.
+     */
+    if (ch === '"' && field.length === 0) {
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(field);
@@ -74,10 +91,45 @@ export function parseDelimited(text: string): Record<string, string>[] {
     rows.push(row);
   }
 
+  /*
+   * An odd number of quote characters used to be swallowed in silence: the
+   * parser simply ran to EOF still inside the quote, so `a,b\n"oops,2\n3,4`
+   * returned ONE row instead of two and the missing data was never reported.
+   * Losing rows without saying so is the worst outcome for a dataset the
+   * utility is going to make regulatory decisions from.
+   */
+  if (inQuotes) {
+    throw new Error(
+      'Unclosed quote — the file has an odd number of " characters, so rows cannot be read reliably.'
+    );
+  }
+
   const nonEmpty = rows.filter((r) => r.some((c) => c.trim() !== ''));
   if (nonEmpty.length < 2) return [];
 
-  const headers = nonEmpty[0].map((h) => h.trim());
+  /*
+   * De-duplicate header names. Writing straight into a plain object meant a
+   * repeated column silently overwrote the earlier one — `id,lat,id` kept only
+   * the last `id`, and the column count reported to the user was wrong too.
+   * Suffixing keeps every column addressable and visible in the mapping panel.
+   */
+  const taken = new Set<string>();
+  const headers = nonEmpty[0].map((h) => {
+    const name = h.trim();
+    if (!taken.has(name)) {
+      taken.add(name);
+      return name;
+    }
+    // Probe until genuinely free — a naive `${name}_${count}` collides when the
+    // file already contains the suffixed name (`id, id, id_2` produced two
+    // `id_2` columns, i.e. the silent overwrite this is meant to prevent).
+    let n = 2;
+    while (taken.has(`${name}_${n}`)) n += 1;
+    const unique = `${name}_${n}`;
+    taken.add(unique);
+    return unique;
+  });
+
   return nonEmpty.slice(1).map((cells) => {
     const record: Record<string, string> = {};
     headers.forEach((h, i) => {
@@ -111,24 +163,53 @@ export function parseJsonRows(text: string): Record<string, string>[] {
 // Column mapping
 // ---------------------------------------------------------------------------
 
-const ALIASES: Record<CanonicalField, string[]> = {
-  propertyId: ['propertyid', 'property_id', 'id', 'propid', 'objectid', 'uid'],
+const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/*
+ * ORDER IS SIGNIFICANT — most specific alias first, ambiguous ones last.
+ *
+ * Matching used to iterate the *headers* and take the first one that appeared
+ * anywhere in this list, so a shapefile export with columns
+ * `X, Y, LATITUDE, LONGITUDE` bound latitude to `Y` and longitude to `X` —
+ * which in a projected export are UTM metres, not degrees. Those sailed
+ * through as valid coordinates and the registry lookup then queried a point
+ * in the wrong hemisphere. mapColumns() now walks the ALIASES in order and
+ * takes the earliest alias that any header matches, so `LATITUDE` wins over
+ * `Y` no matter which column comes first in the file.
+ *
+ * Entries are written in raw form for readability and normalised at module
+ * load below. Writing `lat_dd` here and comparing it against a normalised
+ * header meant `LAT_DD` never matched anything — dead entries that broke the
+ * app's own DBHYDRO reference format (see services/wellDataset.ts).
+ */
+const ALIASES_RAW: Record<CanonicalField, string[]> = {
+  propertyId: ['propertyid', 'property_id', 'propid', 'objectid', 'uid', 'id'],
   address: ['address', 'propertyaddress', 'property_address', 'siteaddress', 'site_address', 'fulladdress', 'street'],
-  parcelNumber: ['parcel', 'parcelnumber', 'parcel_number', 'apn', 'pin', 'pid', 'sbl', 'pcn', 'roll', 'rollnumber'],
-  latitude: ['latitude', 'lat', 'y', 'decimallatitude', 'lat_dd'],
-  longitude: ['longitude', 'lon', 'lng', 'long', 'x', 'decimallongitude', 'lon_dd'],
-  waterDistrict: ['waterdistrict', 'water_district', 'district', 'utility', 'waterutility', 'purveyor'],
-  customerId: ['customerid', 'customer_id', 'customer', 'account', 'accountnumber', 'serviceaccount', 'acct'],
-  wellIdentifier: ['wellid', 'well_id', 'well', 'welltag', 'well_tag_number', 'wellidentifier', 'wcr', 'wellnumber'],
+  parcelNumber: ['parcelnumber', 'parcel_number', 'parcel', 'apn', 'pin', 'sbl', 'pcn', 'rollnumber', 'roll', 'pid'],
+  latitude: ['latitude', 'decimallatitude', 'lat_dd', 'lat', 'y'],
+  longitude: ['longitude', 'decimallongitude', 'lon_dd', 'lng', 'long', 'lon', 'x'],
+  waterDistrict: ['waterdistrict', 'water_district', 'waterutility', 'district', 'utility', 'purveyor'],
+  customerId: ['customerid', 'customer_id', 'serviceaccount', 'accountnumber', 'customer', 'account', 'acct'],
+  wellIdentifier: ['wellidentifier', 'wellid', 'well_id', 'welltag', 'well_tag_number', 'wellnumber', 'wcr', 'well'],
 };
 
-const normalise = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const ALIASES = Object.fromEntries(
+  (Object.keys(ALIASES_RAW) as CanonicalField[]).map((f) => [f, ALIASES_RAW[f].map(normalise)])
+) as Record<CanonicalField, string[]>;
 
 export function mapColumns(headers: string[]): ColumnMapping {
   const mapping = {} as ColumnMapping;
   (Object.keys(ALIASES) as CanonicalField[]).forEach((field) => {
-    const hit = headers.find((h) => ALIASES[field].includes(normalise(h)));
-    mapping[field] = hit ?? null;
+    let hit: string | null = null;
+    // Alias-major, not header-major: the first alias to match anything wins.
+    for (const alias of ALIASES[field]) {
+      const found = headers.find((h) => normalise(h) === alias);
+      if (found) {
+        hit = found;
+        break;
+      }
+    }
+    mapping[field] = hit;
   });
   return mapping;
 }
@@ -142,6 +223,26 @@ const num = (v: string | undefined): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/**
+ * A coordinate pair is only usable if it is actually on the globe.
+ *
+ * There was no range check at all: `num()` accepts any finite number, and the
+ * only rejection was the literal `0,0` sentinel. So a projected export in UTM
+ * metres (latitude 4,061,234) or a lat/lng pair written the wrong way round
+ * (-119.7 / 36.7) was reported as "All rows geocoded", handed to the property
+ * record, and then used to query the well registry — which dutifully returned
+ * "no wells found" for a point in the wrong part of the world. A confident
+ * negative from a bad coordinate is exactly the failure this product must not
+ * produce.
+ */
+const LAT_MAX = 90;
+const LNG_MAX = 180;
+const coordsInRange = (lat: number, lng: number) =>
+  Math.abs(lat) <= LAT_MAX && Math.abs(lng) <= LNG_MAX;
+/** Would this pair be valid if read the other way round? Used for the hint. */
+const coordsLookSwapped = (lat: number, lng: number) =>
+  Math.abs(lat) > LAT_MAX && Math.abs(lng) <= LAT_MAX && Math.abs(lat) <= LNG_MAX;
 
 const STATUS_VALUES: AssessmentStatus[] = ['Not assessed', 'In review', 'Assessed', 'Escalated'];
 const RISK_VALUES: RiskTier[] = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
@@ -172,7 +273,18 @@ export function buildRows(
     const lat = num(get(r, 'latitude'));
     const lng = num(get(r, 'longitude'));
     // A 0/0 pair is the classic "unset coordinate" sentinel, not the Gulf of Guinea.
-    const validCoords = lat !== null && lng !== null && !(lat === 0 && lng === 0);
+    // Out-of-range values (projected metres, swapped pairs) are discarded too —
+    // see coordsInRange. Better a row flagged "no coordinates" than one that
+    // silently queries the registry at the wrong place on Earth.
+    const bothPresent = lat !== null && lng !== null;
+    const validCoords =
+      bothPresent && !(lat === 0 && lng === 0) && coordsInRange(lat, lng);
+    const coordIssue: DatasetRow['coordIssue'] =
+      bothPresent && !validCoords && !(lat === 0 && lng === 0)
+        ? coordsLookSwapped(lat, lng)
+          ? 'swapped'
+          : 'out_of_range'
+        : null;
 
     return {
       rowNumber: i + 1,
@@ -181,6 +293,7 @@ export function buildRows(
       parcelNumber: get(r, 'parcelNumber'),
       latitude: validCoords ? lat : null,
       longitude: validCoords ? lng : null,
+      coordIssue,
       waterDistrict: get(r, 'waterDistrict'),
       customerId: get(r, 'customerId'),
       wellIdentifier: get(r, 'wellIdentifier') || null,
@@ -242,12 +355,26 @@ export function validate(
       detail: `${duplicateIds.length} identifier(s) appear more than once. Later rows will overwrite earlier ones on export.`,
       count: duplicateRows,
     });
-  } else {
+  } else if (mapping.propertyId) {
     checks.push({
       id: 'duplicates',
       label: 'Property IDs unique',
       level: 'pass',
       detail: 'No identifier appears more than once.',
+    });
+  } else {
+    /*
+     * With no identifier column, buildRows() substitutes ROW-0001… — which is
+     * unique by construction. Reporting a green "Property IDs unique" for a
+     * file that carries no identifier at all was the validator congratulating
+     * itself on its own placeholder.
+     */
+    checks.push({
+      id: 'duplicates',
+      label: 'No identifier column',
+      level: 'warn',
+      detail:
+        'No Property ID column was matched, so row numbers have been substituted. Rows cannot be reconciled against the billing system or re-matched on a future import.',
     });
   }
 
@@ -262,12 +389,41 @@ export function validate(
         'These rows cannot be assessed until they are geocoded. They are listed in the explorer but not selectable.',
       count: missingCoords.length,
     });
-  } else if (mapping.latitude && mapping.longitude) {
+  } else if (mapping.latitude && mapping.longitude && rows.length > 0) {
     checks.push({
       id: 'coords',
       label: 'All rows geocoded',
       level: 'pass',
       detail: 'Every row carries a usable latitude and longitude.',
+    });
+  }
+
+  /*
+   * Coordinates that were present but off-globe get their own check. Folding
+   * them into "Missing Coordinates" would tell the user to geocode rows that
+   * already have values — the actual fix is a column mapping or a projection
+   * problem, and for the swapped case it is a one-column rename.
+   */
+  const swapped = rows.filter((r) => r.coordIssue === 'swapped');
+  const outOfRange = rows.filter((r) => r.coordIssue === 'out_of_range');
+  if (swapped.length > 0) {
+    checks.push({
+      id: 'coords-swapped',
+      label: `Latitude and longitude look swapped (${swapped.length})`,
+      level: 'warn',
+      detail:
+        'These rows carry a latitude outside ±90° that would be valid as a longitude. Check the column mapping — the two are most likely the wrong way round.',
+      count: swapped.length,
+    });
+  }
+  if (outOfRange.length > 0) {
+    checks.push({
+      id: 'coords-range',
+      label: `Coordinates out of range (${outOfRange.length})`,
+      level: 'warn',
+      detail:
+        'Values fall outside ±90° latitude / ±180° longitude — usually a projected export (metres, not degrees). They have been discarded rather than used to query the well registry at the wrong location.',
+      count: outOfRange.length,
     });
   }
 
@@ -298,11 +454,33 @@ export function validate(
     ...r,
     blockedReason:
       r.latitude === null || r.longitude === null
-        ? 'No coordinates — geocode required before assessment'
+        ? r.coordIssue === 'swapped'
+          ? 'Latitude and longitude look swapped — check the column mapping'
+          : r.coordIssue === 'out_of_range'
+            ? 'Coordinates outside the valid range — likely a projected export'
+            : 'No coordinates — geocode required before assessment'
         : !r.address.trim()
           ? 'No address on record'
           : null,
   }));
+
+  /*
+   * A dataset in which every single row is blocked is a failure, not a
+   * warning. Status previously only ever inspected the *columns*, so a
+   * 5,000-row file with no usable coordinate anywhere still reported "Needs
+   * Attention" with Continue enabled — and dropped the user into an explorer
+   * where nothing was selectable and nothing said why.
+   */
+  const blockedCount = flagged.filter((r) => r.blockedReason !== null).length;
+  if (rows.length > 0 && blockedCount === rows.length) {
+    checks.push({
+      id: 'all-blocked',
+      label: 'No usable rows',
+      level: 'fail',
+      detail: `All ${rows.length} row(s) are missing something required for assessment. Fix the source file or the column mapping and re-import.`,
+      count: rows.length,
+    });
+  }
 
   const status: DatasetStatus = checks.some((c) => c.level === 'fail')
     ? 'Validation Failed'

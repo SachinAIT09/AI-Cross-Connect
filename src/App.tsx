@@ -26,6 +26,7 @@ import {
   RECENT_PROPERTY_IDS,
 } from './data/demoData';
 import { storedAssessmentFor } from './data/demoAssessments';
+import type { StoredAssessment } from './data/demoAssessments';
 import type {
   AssessmentFindings,
   Decision,
@@ -34,7 +35,7 @@ import type {
   PropertyImage,
 } from './types/assessment';
 import { CATEGORY_LABELS, DECISION_LABELS, emptyReviews } from './types/assessment';
-import type { PropertyRecord, WorkflowStage } from './types/platform';
+import type { AssessmentStatus, PropertyRecord, WorkflowStage } from './types/platform';
 import type { Dataset, DatasetRow } from './types/dataSource';
 import { toPropertyRecord } from './types/dataSource';
 
@@ -152,6 +153,24 @@ function App() {
   stageRef.current = stage;
 
   /*
+   * Which parcel the user is actually looking at, readable synchronously.
+   *
+   * Every async handler below (AI run, registry lookup, geocode) captures this
+   * before its `await` and re-checks it after. Without that, a request issued
+   * for parcel A and resolved after the user opened parcel B wrote A's result
+   * onto B: A's GPT-4o findings, A's registry match, or A's coordinates would
+   * appear under B's address, and `matchProviderKey` was stamped too, so the
+   * `registryStale` caveat that exists to catch exactly this contradiction
+   * stayed silent. Discarding the late result is the only safe outcome — this
+   * is a regulatory record, and a finding attributed to the wrong property is
+   * worse than no finding.
+   *
+   * Assigned synchronously in `openProperty` rather than from an effect, so it
+   * is already correct by the time any in-flight promise resumes.
+   */
+  const activePropertyIdRef = useRef<string | null>(null);
+
+  /*
    * Set while handling a popstate, so the effect below knows this stage change
    * came FROM the history rather than needing to be pushed TO it. Without the
    * guard, pressing Back fired a fresh pushState which wiped the forward
@@ -159,18 +178,35 @@ function App() {
    */
   const fromHistoryRef = useRef(false);
 
+  /* First run of the sync effect corrects the URL in place instead of stacking
+     a second entry on top of the one the browser already has. */
+  const didMountRef = useRef(false);
+
   useEffect(() => {
     if (fromHistoryRef.current) {
       fromHistoryRef.current = false;
       return;
     }
+    /*
+     * The processing screen gets NO history entry of its own.
+     *
+     * It used to replaceState `#/processing`, which overwrote the `#/overview`
+     * entry the user had just arrived from — so Back from the review popped to
+     * `#/processing`, which onPop deliberately rejects, and dumped the user all
+     * the way out to the queue. Leaving the URL on `#/overview` for the
+     * duration of the run keeps that entry intact (Back from the review now
+     * lands on the property, as it reads), still gives no way to Back *into* a
+     * finished run, and means a mid-run refresh restores the overview, which is
+     * the only restorable thing anyway.
+     */
+    if (stage === 'processing') return;
+
     const target = `#/${stage}`;
     if (window.location.hash !== target) {
-      // replace, not push, for the transient processing screen — nobody should
-      // be able to Back into a run that has already finished.
-      if (stage === 'processing') window.history.replaceState(null, '', target);
+      if (!didMountRef.current) window.history.replaceState(null, '', target);
       else window.history.pushState(null, '', target);
     }
+    didMountRef.current = true;
   }, [stage]);
 
   useEffect(() => {
@@ -180,8 +216,21 @@ function App() {
       // reset) lands on the queue rather than rendering an empty shell.
       const next =
         raw && raw !== 'processing' && reachableRef.current.includes(raw) ? raw : 'queue';
-      fromHistoryRef.current = true;
-      setStage(next);
+      // Rewrite the bar when the popped entry was rejected, otherwise the URL
+      // keeps advertising a stage that is not on screen and never self-corrects
+      // (navigating to the same stage is a no-op setState, so the sync effect
+      // above never re-runs to fix it).
+      if (next !== raw) window.history.replaceState(null, '', `#/${next}`);
+      /*
+       * Only arm the flag if the stage is actually changing. `setStage` to the
+       * value already on screen is a no-op, so the sync effect never runs to
+       * clear it — leaving it armed to swallow the NEXT genuine navigation and
+       * skip its history entry.
+       */
+      if (next !== stageRef.current) {
+        fromHistoryRef.current = true;
+        setStage(next);
+      }
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -194,7 +243,18 @@ function App() {
    * assessment it advertises.
    */
   const openProperty = (record: PropertyRecord) => {
-    const stored = storedAssessmentFor(record.id);
+    // Session-filed determinations take precedence over the static demo
+    // records: if the user filed this parcel a minute ago, that is the
+    // determination they expect to see, not a seeded one.
+    const stored = filedAssessments[record.id] ?? storedAssessmentFor(record.id);
+    // Before any state change: anything still in flight for the previous
+    // parcel is now stale and must not land on this one.
+    activePropertyIdRef.current = record.id;
+    // These belong to the parcel being left. Without the reset, opening a new
+    // property while a lookup was running showed the new one with a spinner
+    // that never resolved.
+    setWellLookupBusy(false);
+    setGeocodeBusy(false);
     setProperty(record);
     setWellProviderKey(record.wellProviderKey);
     setRecentIds((prev) => [record.id, ...prev.filter((id) => id !== record.id)].slice(0, 5));
@@ -233,6 +293,68 @@ function App() {
 
   const toggleSave = (id: string) => {
     setProperties((prev) => prev.map((p) => (p.id === id ? { ...p, saved: !p.saved } : p)));
+  };
+
+  /**
+   * Files the determination against the property record.
+   *
+   * Without this the workflow had no terminal state: you could run the whole
+   * spine end to end and the parcel still read "Not assessed" in the queue,
+   * still sat under "Not Started" on the Active Assessment hub, and never
+   * appeared in Determinations. The report even labelled itself "Preview —
+   * not yet filed" with no control anywhere in the app that could file it, so
+   * the closing beat of a demo — "and here it is in the record" — did not
+   * exist. This writes the computed tier back, so every downstream view
+   * reflects the work that was just done.
+   */
+  /**
+   * Determinations filed during THIS session, keyed by property id.
+   *
+   * This has to store the whole assessment, not just a "filed" flag. Filing
+   * flips the property to a completed status, which puts it in the
+   * Determinations hub — and clicking a row there calls `openProperty`, which
+   * restores from `storedAssessmentFor()`. That only knows the five
+   * hardcoded demo parcels, so filing any *other* property produced a row
+   * badged "Assessed / HIGH" that opened onto a blank Property Overview with
+   * no findings and no report. demoAssessments.ts opens by saying "a list of
+   * completed work whose rows cannot be opened is worse than no list at all";
+   * a flag-only implementation reintroduced exactly that.
+   *
+   * Keeping the reviews here also keeps the documented invariant intact: the
+   * tier on the badge is recomputed from these same reviews when the row is
+   * reopened, so the queue can never contradict the risk model.
+   */
+  const [filedAssessments, setFiledAssessments] = useState<Record<string, StoredAssessment>>({});
+
+  const handleFileDetermination = () => {
+    // Captured locally: the guard above does not narrow inside the setState
+    // callback below, and these are the exact values being filed.
+    const findings = assessment.aiFindings;
+    if (!property || !findings) return;
+    const now = new Date().toISOString();
+    // CRITICAL work is escalated, not routine — this is the convention the
+    // demo records already follow (p-3120 is CRITICAL/Escalated).
+    const nextStatus: AssessmentStatus = risk.tier === 'CRITICAL' ? 'Escalated' : 'Assessed';
+
+    setProperties((prev) =>
+      prev.map((p) =>
+        p.id === property.id
+          ? { ...p, assessmentStatus: nextStatus, riskTier: risk.tier, lastInspection: now }
+          : p
+      )
+    );
+    setFiledAssessments((prev) => ({
+      ...prev,
+      [property.id]: {
+        propertyId: property.id,
+        analysedAt: analysedAt ?? now,
+        archivedImageCount: assessment.images.length,
+        findings,
+        reviews: assessment.reviews,
+        wellMatch: assessment.wellMatch,
+      },
+    }));
+    showToast(`Determination filed — ${property.address} recorded as ${risk.tier}.`);
   };
 
   // ---------------------------------------------------------------------
@@ -299,9 +421,13 @@ function App() {
   };
 
   const handleRunAnalysis = async (): Promise<StepOutcome> => {
+    const issuedFor = activePropertyIdRef.current;
     setAssessment((prev) => ({ ...prev, status: 'extracting', error: null }));
     try {
       const findings = await analyzePropertyImages(assessment.images);
+      if (activePropertyIdRef.current !== issuedFor) {
+        return { ok: false, message: 'Assessment cancelled — a different property was opened.' };
+      }
       // `reviews` is intentionally left untouched — a re-run must not silently
       // discard determinations. Any whose model assertion flipped are surfaced
       // as stale by isReviewStale() instead.
@@ -310,6 +436,7 @@ function App() {
       return { ok: true };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Analysis failed';
+      if (activePropertyIdRef.current !== issuedFor) return { ok: false, message };
       setAssessment((prev) => ({ ...prev, status: 'error', error: message }));
       return { ok: false, message };
     }
@@ -324,12 +451,16 @@ function App() {
     if (assessment.latitude === null || assessment.longitude === null) {
       return { ok: false, message: 'No coordinates set for this property.' };
     }
+    const issuedFor = activePropertyIdRef.current;
     setWellLookupBusy(true);
     try {
       const match = await wellDatasetProviders[wellProviderKey].lookup({
         latitude: assessment.latitude,
         longitude: assessment.longitude,
       });
+      if (activePropertyIdRef.current !== issuedFor) {
+        return { ok: false, message: 'Registry lookup cancelled — a different property was opened.' };
+      }
       setAssessment((prev) => ({ ...prev, wellMatch: match, error: null }));
       setMatchProviderKey(wellProviderKey);
       return {
@@ -340,10 +471,14 @@ function App() {
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Well dataset lookup failed';
+      if (activePropertyIdRef.current !== issuedFor) return { ok: false, message };
       setAssessment((prev) => ({ ...prev, error: message }));
       return { ok: false, message };
     } finally {
-      setWellLookupBusy(false);
+      // Only clear the flag if this request still owns it; openProperty has
+      // already reset it for the new parcel, and clearing again would be a
+      // no-op at best and a flicker at worst.
+      if (activePropertyIdRef.current === issuedFor) setWellLookupBusy(false);
     }
   };
 
@@ -421,9 +556,11 @@ function App() {
   };
 
   const handleGeocode = async () => {
+    const issuedFor = activePropertyIdRef.current;
     setGeocodeBusy(true);
     try {
       const result = await geocodeAddress(assessment.address);
+      if (activePropertyIdRef.current !== issuedFor) return;
       setAssessment((prev) => ({
         ...prev,
         latitude: result.latitude,
@@ -432,12 +569,13 @@ function App() {
       }));
       showToast(`Matched: ${result.displayName}`);
     } catch (err) {
+      if (activePropertyIdRef.current !== issuedFor) return;
       setAssessment((prev) => ({
         ...prev,
         error: err instanceof Error ? err.message : 'Geocoding failed',
       }));
     } finally {
-      setGeocodeBusy(false);
+      if (activePropertyIdRef.current === issuedFor) setGeocodeBusy(false);
     }
   };
 
@@ -484,6 +622,21 @@ function App() {
   const wellProviders = Object.values(wellDatasetProviders);
   const selectedProvider = wellDatasetProviders[wellProviderKey];
 
+  /*
+   * `assessment` and `report` each render two different things: the real
+   * staged page when a property with findings is loaded, or the portfolio hub
+   * (AssessmentIndexPage) otherwise. The stage id alone cannot tell them apart.
+   *
+   * This matters beyond the label. The workflow stepper was gated on
+   * `property !== null` alone, so opening a parcel and then clicking
+   * "Determinations" in the sidebar rendered the hub — a list of other
+   * people's properties — underneath a stepper ticking Property / AI Analysis
+   * / Review as complete. The chrome asserted a finished assessment over a
+   * page that was nothing of the kind.
+   */
+  const showingHub =
+    (stage === 'assessment' || stage === 'report') && !(property && assessment.aiFindings);
+
   // ---------------------------------------------------------------------
 
   return (
@@ -491,16 +644,13 @@ function App() {
       <AppShell
         stage={stage}
         stageLabel={
-          stage === 'assessment' && !(property && assessment.aiFindings)
-            ? 'Active Assessment'
-            : stage === 'report' && !(property && assessment.aiFindings)
-              ? 'Determinations'
-              : undefined
+          showingHub ? (stage === 'assessment' ? 'Active Assessment' : 'Determinations') : undefined
         }
         reachable={reachable}
         onNavigate={navigate}
         onNavigateAlways={openAssessmentHub}
-        hasActiveProperty={property !== null}
+        // "Is a real staged page showing?", not merely "is a property loaded?".
+        hasActiveProperty={property !== null && !showingHub}
         onOpenSearch={() => setSearchOpen(true)}
       >
         {stage === 'queue' && (
@@ -563,6 +713,7 @@ function App() {
             onAddImage={handleAddImage}
             onRemoveImage={handleRemoveImage}
             onStart={() => setStage('processing')}
+            onHome={() => setStage('queue')}
           />
         )}
 
@@ -607,6 +758,7 @@ function App() {
               onUndoCategory={handleUndoCategory}
               onReviewNoteChange={handleReviewNoteChange}
               onContinue={() => setStage('report')}
+              onHome={() => setStage('queue')}
             />
           ) : (
             // Reached only via the sidebar's always-available rung — the
@@ -640,6 +792,18 @@ function App() {
                 exportAssessmentAsCsv(assessment);
                 showToast('Exported CSV.');
               }}
+              /*
+                Compare the FILED findings against what is on screen, rather
+                than tracking a bare "this property was filed once" flag.
+                With a flag, re-running the analysis on an already-filed
+                parcel produced a brand-new determination whose header
+                already claimed "Filed" and whose File button was disabled —
+                asserting a filing that had not happened for these results,
+                and leaving no way to file them.
+              */
+              filed={filedAssessments[property.id]?.findings === assessment.aiFindings}
+              onFile={handleFileDetermination}
+              onHome={() => setStage('queue')}
             />
           ) : (
             <AssessmentIndexPage

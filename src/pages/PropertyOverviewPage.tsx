@@ -49,7 +49,23 @@ interface PropertyOverviewPageProps {
   onAddImage: (image: PropertyImage) => void;
   onRemoveImage: (id: string) => void;
   onStart: () => void;
+  /** Back to the review queue, for the breadcrumb trail. */
+  onHome: () => void;
 }
+
+/**
+ * `<input type="number">` reports intermediate values like "-", "1e" and "."
+ * as its value, and `Number()` turns those into NaN. That NaN was written
+ * straight into the assessment, passed the `!== null` guard before the
+ * registry lookup, and went out as `geometry=NaN,NaN` — which the ArcGIS
+ * endpoint answers with an error object that was then shown to the user as a
+ * raw JSON blob. Treat anything unparseable as "not set yet".
+ */
+const parseCoord = (raw: string): number | null => {
+  if (raw.trim() === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+};
 
 export const PropertyOverviewPage = ({
   property,
@@ -68,6 +84,7 @@ export const PropertyOverviewPage = ({
   onAddImage,
   onRemoveImage,
   onStart,
+  onHome,
 }: PropertyOverviewPageProps) => {
   const hasCoords = assessment.latitude !== null && assessment.longitude !== null;
   const imageCount = assessment.images.length;
@@ -85,6 +102,7 @@ export const PropertyOverviewPage = ({
   return (
     <>
       <PageHeader
+        crumbs={[{ label: 'Dashboard', onClick: onHome }, { label: property.address }]}
         title={property.address}
         subtitle={`${property.propertyType} · ${property.waterDistrict}`}
         meta={
@@ -303,7 +321,7 @@ export const PropertyOverviewPage = ({
                 step="any"
                 value={assessment.latitude ?? ''}
                 onChange={(e) =>
-                  onCoordChange('latitude', e.target.value === '' ? null : Number(e.target.value))
+                  onCoordChange('latitude', parseCoord(e.target.value))
                 }
                 placeholder="auto-filled, or paste your own"
                 className="input-focus"
@@ -316,7 +334,7 @@ export const PropertyOverviewPage = ({
                 step="any"
                 value={assessment.longitude ?? ''}
                 onChange={(e) =>
-                  onCoordChange('longitude', e.target.value === '' ? null : Number(e.target.value))
+                  onCoordChange('longitude', parseCoord(e.target.value))
                 }
                 placeholder="auto-filled, or paste your own"
                 className="input-focus"

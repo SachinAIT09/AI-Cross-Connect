@@ -643,7 +643,8 @@ Three fixes during the theming work were driven by these measurements rather tha
 - No automated tests and no test tooling.
 
 **Security**
-- `dangerouslyAllowBrowser: true` exposes the OpenAI key to every client.
+- **`dangerouslyAllowBrowser: true` exposes the OpenAI key to every client.** The key is read from `VITE_OPENAI_API_KEY` rather than a source literal, so it is gitignored and swappable per environment — but Vite still inlines it into the built bundle at compile time, where anyone can read it out of DevTools. Moving the call behind a backend proxy is the only actual fix. Do not host this build publicly, and keep a spend cap on the key.
+- **Two keys are known to have been exposed and both must be rotated.** One was hardcoded in `services/openai.ts` and is committed to git history (`58f29ca`) — removing it from the working tree does not remove it from history; the other is the current `.env` value, which is compiled into every `dist/` build produced so far.
 - `index.html` loads its favicon from a remote LinkedIn CDN URL rather than the local `public/favicon.svg`.
 
 **Data**

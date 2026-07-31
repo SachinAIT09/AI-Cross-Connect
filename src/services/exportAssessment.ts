@@ -25,13 +25,27 @@ export function exportAssessmentAsJson(assessment: PropertyAssessment) {
   );
 }
 
+/** A plain decimal — including a negative one, and including exponent form. */
+const NUMERIC = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
+
 /**
- * Excel and Sheets treat a leading =, +, - or @ as a formula. Notes are
- * model-generated and specialist-typed free text, so guard them with a
- * leading apostrophe — the value stays readable, the formula never runs.
+ * Excel and Sheets treat a leading =, +, -, @, tab or CR as formula-initiating.
+ * Notes are model-generated and specialist-typed free text, so guard them with
+ * a leading apostrophe — the value stays readable, the formula never runs.
+ *
+ * Two things this has to get right that the first version did not:
+ *
+ * 1. A negative NUMBER is not a formula. Guarding on a bare /^[=+\-@]/ turned
+ *    every western longitude (-118.2437) and southern latitude into the text
+ *    literal '-118.2437 — visible as a stray apostrophe in Excel, and NaN when
+ *    the export is imported back into this app. Numbers are exempted first.
+ * 2. Excel strips leading whitespace before deciding, so " =1+1" is still a
+ *    formula; and a leading tab or CR is itself an injection vector. Both are
+ *    matched here, not just a bare character at index 0.
  */
 function neutralizeFormula(value: string): string {
-  return /^[=+\-@]/.test(value) ? `'${value}` : value;
+  if (NUMERIC.test(value)) return value;
+  return /^[\t\r]|^\s*[=+\-@]/.test(value) ? `'${value}` : value;
 }
 
 export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
@@ -110,7 +124,9 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
       row
         .map((cell) => {
           const str = neutralizeFormula(String(cell ?? ''));
-          return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+          // \r belongs in this set as well as \n: a bare CR pasted in from Word
+          // ends the record for a strict CSV reader if it is left unquoted.
+          return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
         })
         .join(',')
     )

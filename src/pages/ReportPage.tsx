@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { clsx } from 'clsx';
-import { Download, FileJson, FileText, Mail, Printer, ShieldAlert } from 'lucide-react';
+import { Download, FileCheck, FileJson, FileText, Mail, Printer, ShieldAlert } from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { RiskGauge } from '../components/ui/RiskGauge';
 import { RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
@@ -22,6 +22,11 @@ interface ReportPageProps {
   analysedAt: string | null;
   onExportJson: () => void;
   onExportCsv: () => void;
+  /** Whether this determination has been committed to the property record. */
+  filed: boolean;
+  onFile: () => void;
+  /** Back to the review queue, for the breadcrumb trail. */
+  onHome: () => void;
 }
 
 type OutputTab = 'determination' | 'notice';
@@ -35,6 +40,9 @@ export const ReportPage = ({
   analysedAt,
   onExportJson,
   onExportCsv,
+  filed,
+  onFile,
+  onHome,
 }: ReportPageProps) => {
   const [output, setOutput] = useState<OutputTab>('determination');
 
@@ -53,13 +61,22 @@ export const ReportPage = ({
     <>
       <div className="no-print">
         <PageHeader
+          crumbs={[
+            { label: 'Dashboard', onClick: onHome },
+            { label: property.address },
+            { label: 'Determination' },
+          ]}
           title="Assessment Determination"
           subtitle={`${reportId} · ${property.address}`}
           meta={
             <>
               <RiskBadge tier={risk.tier} />
               <StatusBadge tone="neutral">Issued {issued}</StatusBadge>
-              <StatusBadge tone="ai">Preview — not yet filed</StatusBadge>
+              {filed ? (
+                <StatusBadge tone="ok">Filed — recorded against the property</StatusBadge>
+              ) : (
+                <StatusBadge tone="ai">Preview — not yet filed</StatusBadge>
+              )}
             </>
           }
           actions={
@@ -74,12 +91,32 @@ export const ReportPage = ({
               </button>
               <button
                 type="button"
-                className="btn btn-primary btn-lg"
+                className="btn btn-ghost"
                 onClick={() => window.print()}
                 title="Opens the browser print dialog — choose “Save as PDF”"
               >
                 <Printer size={16} />
                 Generate PDF
+              </button>
+              {/*
+                The terminal action. The page used to advertise itself as
+                "not yet filed" with nothing anywhere in the app able to file
+                it — so a completed assessment never reached the work queue,
+                the status hubs or the determinations list.
+              */}
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={onFile}
+                disabled={filed}
+                title={
+                  filed
+                    ? 'Already recorded against this property'
+                    : 'Record this determination against the property'
+                }
+              >
+                <FileCheck size={16} />
+                {filed ? 'Filed' : 'File determination'}
               </button>
             </>
           }

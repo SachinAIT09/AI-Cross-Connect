@@ -63,15 +63,32 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
     throw new Error(`Geocoding request failed: ${res.status}`);
   }
 
-  const results = (await res.json()) as { lat: string; lon: string; display_name: string }[];
-  if (results.length === 0) {
+  /*
+   * Nominatim's public endpoint rate-limits at roughly 1 req/sec and answers a
+   * throttled caller with an HTML error page, not JSON. `res.json()` then
+   * throws a SyntaxError from OUTSIDE the try above, which escaped this
+   * function entirely and surfaced to the user as the raw text
+   * "Unexpected token '<'…". Parse defensively and say something useful.
+   */
+  let results: unknown;
+  try {
+    results = await res.json();
+  } catch {
+    throw new Error(
+      'Geocoding service returned an unreadable response. It rate-limits at about one request per second — wait a moment and try again.'
+    );
+  }
+  if (!Array.isArray(results) || results.length === 0) {
     throw new Error(`No coordinates found for "${trimmed}".`);
   }
 
-  const [first] = results;
-  return {
-    latitude: Number(first.lat),
-    longitude: Number(first.lon),
-    displayName: first.display_name,
-  };
+  const first = results[0] as { lat?: string; lon?: string; display_name?: string };
+  const latitude = Number(first?.lat);
+  const longitude = Number(first?.lon);
+  // A malformed entry would otherwise write NaN straight into the assessment,
+  // which then reaches the registry lookup as `geometry=NaN,NaN`.
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error(`Geocoding returned an unusable coordinate for "${trimmed}".`);
+  }
+  return { latitude, longitude, displayName: first.display_name ?? trimmed };
 }
