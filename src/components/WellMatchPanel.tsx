@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { WellDatasetMatch } from '../types/assessment';
 import type { RelevanceTier } from '../utils/distance';
 import {
   classifyRelevance,
   formatDistance,
+  osmPointUrl,
   RELEVANCE_BADGE_CLASSES,
   RELEVANCE_LABELS,
   RELEVANCE_SHORT_LABELS,
@@ -91,6 +92,7 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
                 <th>Location</th>
                 <th>Distance</th>
                 <th>Relevance</th>
+                <th>Map</th>
               </tr>
             </thead>
             <tbody>
@@ -107,6 +109,23 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
                     </td>
                     <td>
                       {tier && <span className={RELEVANCE_BADGE_CLASSES[tier]}>{RELEVANCE_LABELS[tier]}</span>}
+                    </td>
+                    <td>
+                      {/* Stored/demo records carry no geometry, so this degrades to a dash. */}
+                      {r.latitude !== undefined && r.longitude !== undefined ? (
+                        <a
+                          className="maplink"
+                          href={osmPointUrl(r.latitude, r.longitude)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`View well ${r.id || 'record'} on OpenStreetMap`}
+                        >
+                          View
+                          <ExternalLink size={13} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="text-muted-dim">—</span>
+                      )}
                     </td>
                   </tr>
                 );

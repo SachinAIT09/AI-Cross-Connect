@@ -1118,6 +1118,23 @@ table.dt tbody tr:hover td {
   background: rgba(30, 144, 255, 0.22);
 }
 
+/* Per-row "View on map" link. Icon sits on the text baseline row, so inline-flex
+   rather than an inline icon that would nudge the cell height. */
+table.dt a.maplink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+table.dt a.maplink:hover {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
 /* ---------- pagination ---------- */
 
 .pager {

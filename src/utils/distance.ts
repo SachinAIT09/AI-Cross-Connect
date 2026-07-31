@@ -10,6 +10,15 @@ export function formatDistance(meters: number): string {
   return `${(meters / 1000).toFixed(2)}km (${(feet / 5280).toFixed(2)} mi)`;
 }
 
+/**
+ * OpenStreetMap deep link with a marker dropped on the well. Zoom 18 is roughly
+ * parcel level — close enough to see which lot the well sits on. OSM (not Google)
+ * to stay consistent with the Nominatim geocoder in services/geocode.ts.
+ */
+export function osmPointUrl(lat: number, lng: number): string {
+  return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`;
+}
+
 export function classifyRelevance(meters: number): RelevanceTier {
   if (meters <= 50) return 'on_parcel';
   if (meters <= 300) return 'nearby';
