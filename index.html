@@ -5,6 +5,29 @@
     <link rel="icon" type="image/svg+xml" href="https://media.licdn.com/dms/image/v2/D4E0BAQFekKMRpa3UfA/company-logo_200_200/B4EZjCjrgxGoAI-/0/1755610790343/powerconnect_ai_logo?e=2147483647&v=beta&t=sg5tuuWpD4_-L1URWR-38exas9r3nx19AVESGW5uE8E" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Powerconnect AI</title>
+    <!--
+      Stamp the saved theme before first paint.
+
+      Without this, a light-theme user gets a full-screen flash of the dark
+      blue canvas on every load: the stylesheet defaults to dark, and React
+      cannot set the attribute until after it has mounted and painted once.
+      This is deliberately a blocking inline script rather than a module —
+      it has to run before the browser paints.
+
+      Dark is the fallback for every failure path (no value, unknown value,
+      or storage that throws in private-browsing mode), which matches
+      ThemeProvider's own readStoredTheme(). Keep the storage key in sync
+      with THEME_STORAGE_KEY in src/components/ThemeContext.ts.
+    -->
+    <script>
+      try {
+        if (localStorage.getItem('pc-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+        }
+      } catch (e) {
+        /* storage blocked — fall through to the dark default */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

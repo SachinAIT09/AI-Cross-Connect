@@ -1,6 +1,7 @@
-import { Bell, Building2, Menu, Search, Settings } from 'lucide-react';
+import { Bell, Building2, ChevronDown, Globe, Menu, Moon, Search, Settings, Sun } from 'lucide-react';
 import { STAGE_TITLES } from '../types/platform';
 import type { WorkflowStage } from '../types/platform';
+import { useTheme } from './ThemeContext';
 
 interface HeaderProps {
   stage: WorkflowStage;
@@ -15,7 +16,10 @@ interface HeaderProps {
   onQuickSearch: () => void;
 }
 
-export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: HeaderProps) => (
+export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: HeaderProps) => {
+  const { theme, toggleTheme } = useTheme();
+
+  return (
   <header className="topbar">
     <div className="brand">
       <button
@@ -45,18 +49,53 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
         <kbd>/</kbd>
       </button>
 
-      <span className="hidden lg:flex items-center gap-1.5">
-        <Building2 size={15} />
-        Powerconnect AI Admin
-      </span>
+      {/*
+        Platform chrome, carried over so this module looks native inside the
+        PowerConnect shell. Inert here — this POC has no multi-company
+        switching, i18n, notifications, settings, or auth, so each of these
+        is a real dropdown-styled control (so it reads as a functioning
+        header, not a placeholder) but does nothing beyond its tooltip.
+      */}
+      <button
+        type="button"
+        className="topselect hidden lg:flex"
+        title="Company switcher (not wired up in this POC)"
+      >
+        <Building2 size={14} />
+        <span>Powerconnect AI Admin</span>
+        <ChevronDown size={13} />
+      </button>
 
       <span className="topdivider hidden sm:block" aria-hidden="true" />
 
+      <button
+        type="button"
+        className="topselect"
+        title="Language (not wired up in this POC)"
+      >
+        <Globe size={14} />
+        <span>EN</span>
+        <ChevronDown size={13} />
+      </button>
+
       {/*
-        Platform chrome, carried over so this module looks native inside the
-        PowerConnect shell. Inert here — this POC has no notifications, settings
-        or auth, so there is deliberately no unread badge and no named user.
+        The one control in this cluster that actually does something. It
+        therefore carries a real tooltip rather than the "(not wired up in
+        this POC)" suffix the inert chrome around it uses.
       */}
+      <button
+        type="button"
+        className="topicon"
+        onClick={toggleTheme}
+        title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        aria-pressed={theme === 'light'}
+      >
+        {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+        <span className="sr-only">
+          {theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+        </span>
+      </button>
+
       <button type="button" className="topicon" title="Notifications (not wired up in this POC)">
         <Bell size={15} />
         <span className="sr-only">Notifications</span>
@@ -65,9 +104,17 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
         <Settings size={15} />
         <span className="sr-only">Settings</span>
       </button>
-      <span className="topavatar" title="PowerConnect.AI" aria-hidden="true">
-        PC
-      </span>
+      <button
+        type="button"
+        className="topavatar-btn"
+        title="PowerConnect.AI account (not wired up in this POC)"
+      >
+        <span className="topavatar" aria-hidden="true">
+          PC
+        </span>
+        <ChevronDown size={13} className="hidden sm:block" />
+      </button>
     </div>
   </header>
-);
+  );
+};

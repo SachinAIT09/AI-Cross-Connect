@@ -7,11 +7,20 @@
  * really Segoe UI. Not data URIs either: real files skip base64's 33% overhead
  * and let the browser cache fonts independently of the stylesheet.
  *
- * Latin subsets only. The latin-ext subsets add ~60 KB for ranges this app's
- * copy never uses; U+0000-00FF plus U+2000-206F already covers accented place
- * names from the well registries and our em dashes / ellipses.
+ * Swapped from DM Sans to Inter for the "premium enterprise SaaS" redesign
+ * brief (Azure/Linear/Stripe/Vercel all ship Inter). Four static weights
+ * rather than the variable font: smaller total payload for the four weights
+ * this app actually uses (400/500/600/700), and no `font-variation-settings`
+ * plumbing needed.
+ *
+ * Latin subsets only. The latin-ext subsets add extra weight for ranges this
+ * app's copy never uses; U+0000-00FF plus U+2000-206F already covers accented
+ * place names from the well registries and our em dashes / ellipses.
  */
-@font-face{font-family:'DM Sans';font-style:normal;font-weight:400 700;font-display:swap;src:url('/fonts/dm-sans-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Inter';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/inter-400-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Inter';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/inter-500-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Inter';font-style:normal;font-weight:600;font-display:swap;src:url('/fonts/inter-600-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:'Inter';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/inter-700-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/ibm-plex-mono-400-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:'IBM Plex Mono';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/ibm-plex-mono-500-latin.woff2') format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 
@@ -26,55 +35,87 @@
  */
 @theme {
   /* type — now that the faces above actually load */
-  --font-sans: 'DM Sans', 'Segoe UI', Roboto, system-ui, sans-serif;
+  --font-sans: 'Inter', 'Segoe UI', Roboto, system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /*
    * TEXT — four steps, no more.
    *
-   * The previous ramp was blue-tinted (#eaf0ff … #7f8cb8) to sit on a vivid
-   * blue ground. On a neutral canvas that tint reads as a colour cast, so the
-   * ramp is now near-neutral with a trace of cool. Four steps is deliberate:
-   * primary, secondary, tertiary, and a label tone. More steps than that and
-   * nobody can tell which is which, so hierarchy stops meaning anything.
+   * White ramp, stepped by alpha, because every surface in this theme is a
+   * saturated blue. Solid grey tints (#94a3b8 etc.) go muddy on blue; alpha
+   * keeps each step reading as "the same white, quieter", which is what the
+   * PowerConnect dashboard does. Four steps is deliberate: primary,
+   * secondary, tertiary, and a label tone.
    */
-  --color-ink: #eef2f9; /* primary — titles, values, table cells */
-  --color-soft: #c2cde0; /* secondary — body copy */
-  --color-muted: #93a1bd; /* tertiary — captions, table meta */
+  --color-ink: #ffffff; /* primary — titles, values, table cells */
+  --color-soft: rgba(255, 255, 255, 0.75); /* secondary — body copy */
+  --color-muted: rgba(255, 255, 255, 0.72); /* tertiary — captions, table meta */
   /*
-   * Quaternary. Measured at 4.03:1 on the card surface when it was #7b89a8 —
-   * under the 4.5:1 AA floor, and it carries real content (table sub-lines,
-   * KPI deltas, queue state). Lifted until it clears. "Dim" is a role, not a
-   * licence to be unreadable.
+   * Quaternary. Carries real content (table sub-lines, KPI deltas, queue
+   * state), so it does not fade further — "dim" is a role, not a licence to
+   * be unreadable. Both this and --muted are pinned at .72 because they are
+   * read on --raised (#2A4AB5, hovered rows and nested chips), not just on
+   * the card: at .58 that pairing is 3.70:1 and at .66 it is 4.29:1, both
+   * under AA. .72 clears it at 4.79:1.
    */
-  --color-muted-dim: #8f9dba;
-  --color-label: #93a1bd; /* uppercase field labels */
+  --color-muted-dim: rgba(255, 255, 255, 0.72);
+  --color-label: rgba(255, 255, 255, 0.72); /* uppercase field labels */
 
   /* brand */
-  --color-blue: #2f7ff0;
-  --color-blue-deep: #1f5fd0;
-  --color-navy: #0f2853;
-  --color-th: #1a2436; /* table header — a surface tone, not a brand tone */
-  --color-cyan: #4cb8f0;
+  --color-blue: #1e90ff; /* buttons, active menu */
+  --color-blue-deep: #4faeff; /* hover — LIGHTER than base in this theme */
+  --color-indigo: #3156f4; /* secondary brand accent / header gradient end */
+  --color-navy: #1a2d78;
+  --color-th: #2196f3; /* table header — a bright brand blue band */
+  --color-cyan: #4fc3f7;
   --color-violet: #7b5bff;
   --color-purple: #a78bfa;
+  --color-chart-gray: #94a3b8; /* neutral series / inactive segments in charts */
+
+  /*
+   * Ink tones for text that sits on a *tinted* chip rather than a plain
+   * surface — accent-blue captions, AI badges. These have to flip with the
+   * theme (pale blue reads on navy, not on white), so they are tokens rather
+   * than the literals they replaced.
+   */
+  --color-accent-ink: #9ecbff;
+  --color-ai-ink: #c4b5fd;
+  /*
+   * Cyan and purple double as semantic colours (`.tag.photo`,
+   * `.verdict.field`, `.tag.records`) AND as decoration (focus rings,
+   * sparklines, icons). As *text on their own tint* the decoration values are
+   * too close in hue to clear AA — #4fc3f7 on an 18% cyan tint is 3.55. These
+   * are the text-only variants; --cyan / --purple stay as they are for
+   * everything that isn't text on a matching tint.
+   */
+  --color-cyan-ink: #a5e8ff;
+  --color-purple-ink: #ddd6fe;
+
+  /*
+   * Neutral washes that used to be hardcoded white-alpha: inactive pips,
+   * step dots, chip counters, table zebra striping. Alpha over the current
+   * surface, so they need to invert (white-on-dark → slate-on-light).
+   */
+  --color-fill-subtle: rgba(255, 255, 255, 0.12);
+  --color-zebra: rgba(255, 255, 255, 0.035);
 
   /*
    * Status. The three specified values are the canonical fills, borders and
    * marks. Each also gets an `-ink` variant for small text: at 11-12px bold on
-   * our card scrim, #ef4444 lands at 3.7:1 — under the 4.5:1 AA floor. The
-   * -ink tints clear it, and follow the --amber / --amber-ink pair already here.
+   * a blue card, the solid status colour is too dark to read, so the -ink
+   * tints are the light versions that actually clear contrast on this ground.
    */
-  --color-green: #10b981;
-  --color-green-ink: #6ee7b7;
+  --color-green: #22c55e;
+  --color-green-ink: #86efac;
   --color-amber: #f59e0b;
   --color-amber-ink: #fcd34d;
   --color-gold: #f59e0b;
   --color-red: #ef4444;
   --color-red-ink: #fca5a5;
   --color-red-base: #ef4444;
-  /* CRITICAL sits a step past HIGH, so it needs its own darker red. */
+  /* CRITICAL sits a step past HIGH, so it needs its own deeper red. */
   --color-red-deep: #b91c1c;
+  --color-info: #29b6f6;
 
   /*
    * SURFACES — flat and opaque.
@@ -93,34 +134,43 @@
    *   sunken    inputs and wells — recessed, not raised
    */
   /*
-   * Built on the PowerConnect navy (#0f2853) rather than a neutral near-black.
-   * A flat charcoal canvas removed the gradient's glare but took the brand
-   * with it — the product stopped looking like PowerConnect and started
-   * looking like a generic dark console. These are the same family as the
-   * logo, just desaturated and stepped so they behave as UI rather than as a
-   * splash screen.
+   * The PowerConnect.AI blue stack. Cards are DARKER than the canvas here,
+   * which is the inverse of the usual light-theme rule but is what the
+   * reference dashboard does: a bright blue ground with deeper blue panels
+   * sitting in it. Elevation is carried by border + shadow, not by lightness.
    *
-   * Content is the LIGHTEST plane, chrome sits below it, canvas below that.
-   * That ordering pushes cards forward without needing shadow or blur.
+   *   canvas    the page itself         #2D49D8
+   *   surface   cards                   #213A97
+   *   sunken    panels, inputs, wells   #1E327E
+   *   chrome    topbar, sidebar         #1A2D78
+   *   raised    hover, nested chips     one step up from the card
    */
-  --color-chrome: #0c2044; /* topbar, sidebar */
-  --color-canvas: #0a1b38; /* page ground */
-  --color-surface: #102a55; /* cards and panels */
-  --color-raised: #17376a; /* hover, nested chips, table row hover */
-  --color-sunken: #07162f; /* inputs and wells — recessed below the card */
+  --color-chrome: #1a2d78; /* topbar, sidebar */
+  --color-canvas: #2d49d8; /* page ground */
+  --color-surface: #213a97; /* cards */
+  --color-raised: #2a4ab5; /* hover, nested chips, table row hover */
+  --color-sunken: #1e327e; /* panels, inputs and wells */
   /* Kept as aliases so existing bg-surface-2 / -3 utilities still resolve. */
-  --color-surface-2: #0a1b38;
-  --color-surface-3: #17376a;
+  --color-surface-2: #1e327e;
+  --color-surface-3: #2a4ab5;
+
+  /* Chrome (topbar/sidebar) counterparts. The whole app is dark now, so these
+     mostly match the global text tokens — kept as separate names so the
+     sidebar can diverge without touching content typography. */
+  --color-chrome-hover: rgba(255, 255, 255, 0.1);
+  --color-chrome-text: #ffffff;
+  --color-chrome-text-dim: rgba(255, 255, 255, 0.75);
+  --color-chrome-line: rgba(255, 255, 255, 0.08);
 
   /*
-   * Borders carry the structure now that blur no longer separates planes.
-   * Lifted slightly from the charcoal values — on a navy ground a 0.09 white
-   * hairline all but disappears, and the card edges are what give the layout
-   * its grid.
+   * Borders are barely-there white hairlines — on saturated blue a solid
+   * border colour reads as a hard outline, while 8% white just separates
+   * planes. --line-2 is the "you can actually see this one" step for inputs
+   * and table header rules.
    */
-  --color-line: rgba(255, 255, 255, 0.13);
-  --color-line-2: rgba(255, 255, 255, 0.2);
-  --color-hair: rgba(255, 255, 255, 0.09);
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-2: rgba(255, 255, 255, 0.18);
+  --color-hair: rgba(255, 255, 255, 0.06);
   --color-track: rgba(255, 255, 255, 0.14);
 }
 
@@ -132,9 +182,13 @@
    * ends up looking like a marketing page.
    */
   --accent: var(--color-blue);
-  --accent-bg: rgba(47, 127, 240, 0.13);
-  --accent-border: rgba(47, 127, 240, 0.34);
-  --accent-hover: #3d8bf5;
+  --accent-bg: rgba(30, 144, 255, 0.18);
+  --accent-border: rgba(30, 144, 255, 0.45);
+  --accent-hover: var(--color-blue-deep);
+  --accent-secondary: var(--color-indigo);
+
+  /* The PowerConnect.AI header band. */
+  --grad-header: linear-gradient(90deg, #1f3dbd, #3156f4);
 
   /*
    * The gradient tokens are retained as FLAT values so every existing
@@ -156,22 +210,35 @@
   --sunken: var(--color-sunken);
 
   /*
-   * Radius scale. Tightened from 8/12/16 to 4/6/8 — large radii read as
-   * consumer-friendly; enterprise tables and panels want crisp corners so
-   * dense data still looks aligned.
+   * Radius scale. --r-lg is the 18px card radius from the PowerConnect.AI
+   * spec; --r-btn / --r-input are separate so buttons and inputs don't have
+   * to share a value with chips, badges, and nav items on --r-sm / --r-md.
    */
-  --r-sm: 0.25rem;
-  --r-md: 0.375rem;
-  --r-lg: 0.5rem;
+  --r-sm: 0.375rem;
+  --r-md: 0.625rem;
+  --r-lg: 1.125rem;
+  --r-btn: 0.75rem;
+  --r-input: 0.625rem;
   --r-pill: 999px;
 
   /*
-   * Elevation. Two levels only, both restrained — on a flat dark canvas a
-   * heavy drop shadow reads as murk rather than lift. Borders do most of the
-   * separating work.
+   * Elevation. On a saturated blue canvas the shadow has to be a deep,
+   * low-alpha navy rather than neutral black — black goes grey-green over
+   * blue. --shadow-hover gives cards somewhere to go on :hover.
    */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-2: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-1: 0 1px 2px rgba(8, 20, 62, 0.24), 0 1px 3px rgba(8, 20, 62, 0.16);
+  --shadow-2: 0 8px 24px rgba(8, 20, 62, 0.34);
+  --shadow-hover: 0 12px 32px rgba(8, 20, 62, 0.44);
+
+  /*
+   * Topbar height, as one number. The sidebar sticks directly beneath the
+   * topbar and sizes itself against it, and the two had drifted apart (bar
+   * 52px, sidebar offset 61px) — which left an 8px strip of page canvas
+   * showing between them, running the length of the sidebar. Deriving both
+   * from this stops that happening again.
+   */
+  --topbar-h: 52px;
+  --topbar-total: calc(var(--topbar-h) + 1px); /* + its bottom hairline */
 
   /* Spacing scale — 4px base, used everywhere below. */
   --s-1: 0.25rem;
@@ -216,6 +283,111 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* ==========================================================================
+   LIGHT THEME
+   ==========================================================================
+
+   Dark is the default: the `@theme` block above IS the dark theme, so it
+   carries no attribute selector and a document with no `data-theme` renders
+   dark. This block re-points the source `--color-*` tokens when
+   `<html data-theme="light">` is set.
+
+   Why this works, and why it only needs to touch the `--color-*` layer:
+
+   1. Tailwind v4 compiles `@theme` into `@layer theme { :root, :host { … } }`
+      and its utilities into `background-color: var(--color-surface)` — real
+      custom properties and real `var()` references, never inlined literals.
+      This block is UNLAYERED, and unlayered CSS beats any layered rule in the
+      cascade regardless of specificity, so it wins over `@layer theme`
+      without needing `!important`. (It also out-specifies the plain `:root`
+      alias block: 0-2-0 vs 0-1-0.)
+   2. The `--foo: var(--color-foo)` aliases in `:root` above are references,
+      not copies, so re-pointing the `--color-*` source is enough — the
+      aliases and every hand-written rule follow automatically.
+
+   CHROME IS DELIBERATELY ABSENT. The sidebar and the gradient topbar stay
+   dark in both themes (Azure / Datadog / Linear do the same: brand chrome is
+   constant, the content area themes). So --color-chrome*, --grad-header,
+   --color-blue, --color-th and the --accent-* family must NOT appear here.
+
+   The ~170 hardcoded `rgba(r,g,b,α)` status tints elsewhere in this file are
+   also absent on purpose: an alpha tint composites against whatever is behind
+   it, so `rgba(16,185,129,.2)` is a deep green on the navy card and a pale
+   mint on the white one. Both are correct. Only the paired *ink* colours
+   below have to flip — and their values are measured, not guessed (see the
+   comment on each). */
+:root[data-theme='light'] {
+  /* Surfaces. Note cards go LIGHTER than the canvas here, the opposite of
+     the dark theme where they go darker — in both cases the card is the
+     plane that stands out from its ground. */
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-sunken: #f1f5f9;
+  --color-raised: #f1f5f9;
+  --color-surface-2: #f1f5f9;
+  --color-surface-3: #f1f5f9;
+
+  /* Text. The dark theme steps these with white-alpha; on a light ground
+     alpha would wash out over tinted chips, so these are solid slate.
+     Measured at #64748b (slate-500, the obvious pick) these land at 4.34 on
+     --color-raised #f1f5f9 — under AA, and --muted carries real content on
+     hovered rows and nested chips. One step darker clears it: 5.76 on
+     raised, 6.31 on a white card. */
+  --color-ink: #0f172a;
+  --color-soft: #334155;
+  --color-muted: #556170;
+  --color-muted-dim: #556170;
+  --color-label: #556170;
+
+  /*
+   * Cyan and purple are used as TEXT and ICON colours (`.tag.photo`,
+   * `.verdict.field`, `.btn-field`, `.tag.records`, various nested icons),
+   * not just as decoration — and the dark-theme values are pale tints that
+   * disappear on a light ground (1.7–2.4:1). These are the darkened
+   * counterparts; each clears AA on its own tint and the 3:1 non-text floor
+   * as an icon on --color-raised.
+   */
+  --color-cyan: #0369a1;
+  --color-purple: #7c3aed;
+  --color-cyan-ink: #0369a1;
+  --color-purple-ink: #7c3aed;
+
+  /* Borders — solid hairlines rather than white-alpha. */
+  --color-line: #e2e8f0;
+  --color-line-2: #e2e8f0;
+  --color-hair: #eef2f7;
+  --color-track: #e2e8f0;
+
+  /*
+   * Status ink. These sit on the SAME untouched alpha tints as the dark
+   * theme, so the values are constrained by what those tints composite to
+   * over white. Measured against the strongest tint each one lands on
+   * (α = .20), WCAG AA floor 4.5:1:
+   *   green  on #cff1e6 — #15803d = 4.15 FAIL, #166534 = 5.90 pass
+   *   amber  on #fdecce — #b45309 = 4.32 FAIL, #92400e = 6.10 pass
+   *   red    on #fcdada — #b91c1c = 4.99 pass
+   * Do not "brighten" these back toward the obvious 700-weight tints; the
+   * two that look like the natural choice are the two that fail.
+   */
+  --color-green-ink: #166534;
+  --color-amber-ink: #92400e;
+  --color-red-ink: #b91c1c;
+
+  /* Tinted-chip ink and neutral washes (see their dark definitions above). */
+  --color-accent-ink: #1d4ed8;
+  --color-ai-ink: #6d28d9;
+  --color-fill-subtle: rgba(15, 23, 42, 0.08);
+  --color-zebra: rgba(15, 23, 42, 0.025);
+
+  /* Shadows go neutral and softer — the navy-tinted dark-theme shadows read
+     as a blue smudge on a white card. */
+  --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-2: 0 8px 24px rgba(15, 23, 42, 0.1);
+  --shadow-hover: 0 12px 32px rgba(15, 23, 42, 0.14);
+
+  color-scheme: light;
 }
 
 html,
@@ -270,13 +442,22 @@ input,
 textarea,
 select {
   color: var(--ink);
-  /* Inputs sit *into* the surface, so they go darker than the card, not
-     lighter — a navy well rather than another pale wash. */
-  background: var(--sunken);
+  /* Inputs sit *into* the card — a deeper blue well, not another plane on
+     top of it. */
+  background: var(--color-sunken);
   border: 1px solid var(--line-2);
-  border-radius: var(--r-md);
+  border-radius: var(--r-input);
   padding: var(--s-2) var(--s-3);
   font: inherit;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-bg);
 }
 
 input:hover,
@@ -327,15 +508,11 @@ textarea::placeholder {
   gap: 12px;
   flex-wrap: wrap;
   padding: 0 var(--s-5);
-  height: 52px;
-  /*
-   * A flat bar with a single hairline, not a coloured slab with a drop shadow.
-   * Application chrome should recede: the user's eye belongs on the data, and
-   * a 24px shadow under a saturated gradient pulls it to the top of the screen
-   * every time the page repaints.
-   */
-  background: var(--chrome);
-  border-bottom: 1px solid var(--line-2);
+  height: var(--topbar-h);
+  /* The PowerConnect.AI header band: #1F3DBD → #3156F4, left to right. */
+  background: var(--grad-header);
+  border-bottom: 1px solid var(--color-chrome-line);
+  box-shadow: var(--shadow-2);
 }
 
 .topbar .brand {
@@ -357,12 +534,12 @@ textarea::placeholder {
   gap: var(--s-2);
   flex-wrap: wrap;
   font-size: 0.8rem;
-  color: var(--soft);
+  color: var(--color-chrome-text-dim);
 }
 
 .chip-sector {
-  background: var(--raised);
-  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--color-chrome-line);
 }
 
 /*
@@ -378,13 +555,13 @@ textarea::placeholder {
   border-radius: var(--r-md);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--muted);
+  color: var(--color-chrome-text-dim);
   transition: background 0.12s, color 0.12s;
 }
 
 .topicon:hover {
-  background: var(--raised);
-  color: var(--ink);
+  background: var(--color-chrome-hover);
+  color: var(--color-chrome-text);
 }
 
 .topavatar {
@@ -422,6 +599,7 @@ textarea::placeholder {
   border-radius: var(--r-lg);
   padding: var(--s-4);
   box-shadow: var(--shadow-1);
+  transition: box-shadow 0.15s, transform 0.15s;
 }
 
 /* Panels sit one level back from cards — recessed, not floated. */
@@ -517,9 +695,9 @@ textarea::placeholder {
 }
 
 .tag.prefill {
-  background: rgba(0, 123, 255, 0.2);
-  color: #a9c2ff;
-  border: 1px solid rgba(0, 123, 255, 0.5);
+  background: rgba(37, 99, 235, 0.2);
+  color: var(--color-accent-ink);
+  border: 1px solid rgba(37, 99, 235, 0.5);
 }
 
 .tag.meter {
@@ -530,21 +708,22 @@ textarea::placeholder {
 
 .tag.records {
   background: rgba(192, 132, 252, 0.15);
-  color: var(--purple);
+  color: var(--color-purple-ink);
   border: 1px solid rgba(192, 132, 252, 0.3);
 }
 
 .tag.photo {
   background: rgba(94, 200, 255, 0.15);
-  color: var(--cyan);
+  color: var(--color-cyan-ink);
   border: 1px solid rgba(94, 200, 255, 0.3);
 }
 
 .section-title {
   margin: 0;
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--soft);
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.011em;
+  color: var(--ink);
 }
 
 .section-sub {
@@ -575,14 +754,14 @@ textarea::placeholder {
   align-items: center;
   justify-content: center;
   gap: var(--s-2);
-  height: 32px;
-  padding: 0 var(--s-3);
-  border-radius: var(--r-md);
+  height: 44px;
+  padding: 0 var(--s-4);
+  border-radius: var(--r-btn);
   border: 1px solid transparent;
   font-weight: 500;
   font-size: 0.8125rem;
   white-space: nowrap;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.12s, box-shadow 0.12s;
 }
 
 /* Rank 1 — ideally one per screen. */
@@ -595,18 +774,25 @@ textarea::placeholder {
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: none;
 }
 
 /* Rank 2 — secondary, tinted rather than filled. */
 .btn-soft {
   background: var(--accent-bg);
-  color: #8ab4f8;
+  color: var(--color-accent-ink);
   border-color: var(--accent-border);
 }
 
 .btn-soft:hover:not(:disabled) {
-  background: rgba(47, 127, 240, 0.22);
-  color: #a9c9fb;
+  background: rgba(37, 99, 235, 0.22);
+  color: var(--color-accent-ink);
 }
 
 /* Rank 3 — tertiary, outline only. */
@@ -653,6 +839,7 @@ textarea::placeholder {
 
 .tablewrap {
   overflow-x: auto;
+  border-radius: var(--r-lg);
 }
 
 /* ---------- pills ---------- */
@@ -790,7 +977,7 @@ textarea::placeholder {
   width: 12px;
   height: 6px;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--color-fill-subtle);
   display: block;
 }
 
@@ -892,17 +1079,22 @@ table.dt {
   font-size: 0.8125rem;
 }
 
+/* Bright blue header band (#2196F3) with white caps — the PowerConnect.AI
+   table signature. Sticky, so it stays put on long scrolling grids. */
 table.dt th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   text-align: left;
-  background: transparent;
-  color: var(--muted);
-  padding: var(--s-2) var(--s-3);
-  font-size: 0.6875rem;
+  background: var(--color-th);
+  color: #fff;
+  padding: var(--s-3) var(--s-3);
+  font-size: 0.75rem;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   white-space: nowrap;
-  border-bottom: 1px solid var(--line-2);
+  border-bottom: 0;
 }
 
 table.dt td {
@@ -916,8 +1108,14 @@ table.dt tbody tr:last-child td {
   border-bottom: 0;
 }
 
+/* Zebra striping, then a distinct hover tint on top. Both are white-alpha
+   washes over the card blue: a solid stripe colour would fight the card. */
+table.dt tbody tr:nth-child(even) td {
+  background: var(--color-zebra);
+}
+
 table.dt tbody tr:hover td {
-  background: var(--raised);
+  background: rgba(30, 144, 255, 0.22);
 }
 
 /* ---------- pagination ---------- */
@@ -991,7 +1189,9 @@ table.dt tbody tr:hover td {
 .pager-num:hover:not(.is-active) {
   background: var(--accent-bg);
   border-color: var(--accent-border);
-  color: #fff;
+  /* Not #fff: --accent-bg is an 18%-alpha tint, so it composites pale on a
+     light card and white text vanishes. The ink token flips with the theme. */
+  color: var(--color-accent-ink);
 }
 
 .pager-step:disabled {
@@ -1029,7 +1229,7 @@ table.dt tbody tr:hover td {
   z-index: 60;
   transform: translateX(-50%) translateY(14px);
   background: var(--raised);
-  border: 1px solid rgba(0, 123, 255, 0.5);
+  border: 1px solid rgba(37, 99, 235, 0.5);
   color: var(--ink);
   font-size: 0.78rem;
   padding: var(--s-2) 1rem;
@@ -1073,7 +1273,9 @@ table.dt tbody tr:hover td {
 
 .shell-grid {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  /* auto (not a fixed px) so the collapsed sidebar's own `width` transition
+     drives the track — the grid just follows the child. */
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
 }
 
@@ -1083,15 +1285,79 @@ table.dt tbody tr:hover td {
 
 .sidebar {
   position: sticky;
-  top: 61px;
-  height: calc(100vh - 61px);
+  top: var(--topbar-total);
+  width: 250px;
+  height: calc(100vh - var(--topbar-total));
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
-  padding: var(--s-4) var(--s-3) var(--s-3);
+  /* Top padding is tighter than the sides: the collapse control below is the
+     first thing in the column and already carries its own breathing room. */
+  padding: var(--s-2) var(--s-3) var(--s-3);
   border-right: 1px solid var(--line);
   background: var(--chrome);
+  transition: width 0.2s ease;
+}
+
+.sidebar.is-collapsed {
+  width: 72px;
+}
+
+.sidebar-collapse-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-chrome-text-dim);
+  align-self: flex-end;
+  /* Claws back most of the parent's 1.5rem row gap. Left at the full gap
+     this control reads as an orphan floating in an empty band above the
+     first section heading — it is chrome, so it should sit close to the
+     top edge rather than occupy a row of its own. */
+  margin-bottom: -1rem;
+  transition: background 0.12s, color 0.12s;
+}
+
+.sidebar-collapse-btn:hover {
+  background: var(--color-chrome-hover);
+  color: var(--color-chrome-text);
+}
+
+.sidebar.is-collapsed .sidebar-collapse-btn {
+  align-self: center;
+}
+
+/* Collapsed: icon rail only. Labels, hints, and section headings hide;
+   tooltips (each navitem's `title`) carry the meaning instead. Scoped to
+   desktop — on the mobile drawer (below), the sidebar always shows full
+   width regardless of this class, so nothing here should apply there. */
+@media (min-width: 1025px) {
+  .sidebar.is-collapsed .navitem-text,
+  .sidebar.is-collapsed .navitem-soon,
+  .sidebar.is-collapsed .navitem-lock,
+  .sidebar.is-collapsed .sidebar-heading,
+  .sidebar.is-collapsed .sidebar-userinfo,
+  .sidebar.is-collapsed .sidebar-env {
+    display: none;
+  }
+
+  .sidebar.is-collapsed .navitem {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  .sidebar.is-collapsed .sidebar-user {
+    justify-content: center;
+    padding: var(--s-2) 0;
+  }
 }
 
 .sidebar-heading {
@@ -1100,7 +1366,7 @@ table.dt tbody tr:hover td {
   font-weight: 700;
   letter-spacing: 0.11em;
   text-transform: uppercase;
-  color: var(--muted-dim);
+  color: var(--color-chrome-text-dim);
 }
 
 .navlist {
@@ -1128,7 +1394,7 @@ table.dt tbody tr:hover td {
   border: 0;
   border-radius: var(--r-md);
   background: transparent;
-  color: var(--soft);
+  color: var(--color-chrome-text-dim);
   font-size: 0.8125rem;
   font-weight: 500;
   text-align: left;
@@ -1136,34 +1402,31 @@ table.dt tbody tr:hover td {
 }
 
 .navitem:hover:not(:disabled) {
-  background: var(--raised);
-  color: var(--ink);
+  background: var(--color-chrome-hover);
+  color: var(--color-chrome-text);
 }
 
+/* Rounded filled pill — the PowerConnect.AI active-menu treatment. The old
+   2px edge bar is gone: against a fill of the same accent colour it was
+   invisible, and the fill alone already reads as "you are here". */
 .navitem.is-active {
-  background: var(--accent-bg);
-  color: var(--ink);
-  font-weight: 500;
-}
-
-.navitem.is-active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
   background: var(--accent);
+  color: var(--color-chrome-text);
+  font-weight: 600;
+  box-shadow: 0 2px 10px rgba(30, 144, 255, 0.35);
 }
 
 .navitem.is-active .navitem-icon {
-  color: var(--accent);
+  color: var(--color-chrome-text);
+}
+
+.navitem.is-active .navitem-hint {
+  color: rgba(255, 255, 255, 0.8);
 }
 
 /* Never built in this POC — reads as permanently absent. */
 .navitem.is-inert {
-  color: var(--muted-dim);
+  color: rgba(255, 255, 255, 0.38);
   cursor: not-allowed;
 }
 
@@ -1173,7 +1436,7 @@ table.dt tbody tr:hover td {
  * look identical, which made working features read as unbuilt.
  */
 .navitem.is-locked {
-  color: var(--muted);
+  color: rgba(255, 255, 255, 0.5);
   cursor: not-allowed;
 }
 
@@ -1205,11 +1468,7 @@ table.dt tbody tr:hover td {
 .navitem-hint {
   font-size: 0.66rem;
   font-weight: 400;
-  color: var(--muted-dim);
-}
-
-.navitem.is-active .navitem-hint {
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.5);
 }
 
 .navitem-soon {
@@ -1219,14 +1478,14 @@ table.dt tbody tr:hover td {
   text-transform: uppercase;
   padding: 0.125rem 0.375rem;
   border-radius: var(--r-pill);
-  background: var(--raised);
-  color: var(--muted-dim);
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .sidebar-foot {
   margin-top: auto;
   padding-top: 1rem;
-  border-top: 1px solid var(--hair);
+  border-top: 1px solid var(--color-chrome-line);
 }
 
 .sidebar-user {
@@ -1257,18 +1516,19 @@ table.dt tbody tr:hover td {
 
 .sidebar-userinfo strong {
   font-size: 0.8rem;
+  color: var(--color-chrome-text);
 }
 
 .sidebar-userinfo span {
   font-size: 0.68rem;
-  color: var(--muted-dim);
+  color: rgba(255, 255, 255, 0.55);
   font-family: var(--font-mono);
 }
 
 .sidebar-env {
   margin: 0.375rem var(--s-3) 0;
   font-size: 0.65rem;
-  color: var(--muted-dim);
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .sidebar-scrim {
@@ -1292,6 +1552,17 @@ table.dt tbody tr:hover td {
   }
   .sidebar.is-open {
     transform: translateX(0);
+  }
+  /* The collapse rail is a desktop control — on the mobile drawer, force the
+     full width back regardless of collapsed state (higher specificity than
+     the base .sidebar rule would otherwise win here) and hide the toggle.
+     The content-hiding rules themselves are scoped to min-width: 1025px
+     below, so nothing needs undoing here beyond width + the button. */
+  .sidebar.is-collapsed {
+    width: 264px;
+  }
+  .sidebar-collapse-btn {
+    display: none;
   }
   .sidebar-scrim {
     display: block;
@@ -1361,7 +1632,7 @@ table.dt tbody tr:hover td {
   padding: var(--s-1) var(--s-2);
   border-radius: var(--r-md);
   border: 1px solid rgba(255, 255, 255, 0.2);
-  background: var(--raised);
+  background: rgba(255, 255, 255, 0.08);
   color: #dbe4ff;
   font-size: 0.76rem;
   transition: background 0.15s;
@@ -1389,11 +1660,57 @@ table.dt tbody tr:hover td {
   }
 }
 
+/* Company / language switchers — same chip geometry as .topicon's siblings,
+   but wide enough to carry a label + chevron. Inert (see Header.tsx), styled
+   as real controls so the header reads as functioning chrome. */
+.topselect {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 30px;
+  padding: 0 var(--s-2);
+  border-radius: var(--r-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-chrome-text-dim);
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.topselect:hover {
+  background: var(--color-chrome-hover);
+  color: var(--color-chrome-text);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.topselect svg:last-child {
+  opacity: 0.6;
+}
+
+.topavatar-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 2px var(--s-1) 2px 2px;
+  border-radius: var(--r-pill);
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.topavatar-btn:hover {
+  background: var(--color-chrome-hover);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
 /* ---------- workflow stepper ---------- */
 
 .stepper-rail {
   border-bottom: 1px solid var(--line);
-  background: rgba(6, 11, 40, 0.32);
+  background: var(--color-sunken);
 }
 
 .stepper {
@@ -1508,7 +1825,7 @@ table.dt tbody tr:hover td {
 }
 
 .step.is-active .step-label {
-  color: #fff;
+  color: var(--ink);
 }
 
 @media (max-width: 860px) {
@@ -1579,21 +1896,24 @@ table.dt tbody tr:hover td {
 }
 
 /*
- * Type scale, applied throughout:
- *   1.375rem/600  page title
- *   0.9375rem/600 section title
- *   0.875rem/400  body
+ * Type scale — bumped toward the "premium SaaS" brief's numbers:
+ *   2rem/600      page title      (32px)
+ *   0.9375rem/600 card title      (15px)
+ *   0.875rem/400  body            (14px)
  *   0.8125rem/400 meta and table cells
- *   0.6875rem/600 uppercase label
- * Five steps. 700-weight display type was doing marketing work, not
- * hierarchy work — 600 at a smaller size reads as more authoritative here.
+ *   0.6875rem/600 uppercase label — kept below the brief's 12px on dense
+ *                 chrome (nav hints, table meta) where a 1px bump would
+ *                 crowd already-tight rows; bumped to 12px on the KPI
+ *                 card label, which has room.
+ * 700-weight display type was doing marketing work, not hierarchy work —
+ * 600 at a larger size reads as more authoritative here.
  */
 .pagehead-title {
   margin: 0;
-  font-size: 1.375rem;
+  font-size: 2rem;
   font-weight: 600;
-  letter-spacing: -0.011em;
-  line-height: 1.25;
+  letter-spacing: -0.014em;
+  line-height: 1.2;
 }
 
 .pagehead-sub {
@@ -1649,8 +1969,8 @@ table.dt tbody tr:hover td {
 }
 
 .sbadge.t-info {
-  background: rgba(47, 127, 240, 0.14);
-  color: #8ab4f8;
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--color-accent-ink);
 }
 
 .sbadge.t-ok {
@@ -1670,7 +1990,7 @@ table.dt tbody tr:hover td {
 
 .sbadge.t-ai {
   background: rgba(167, 139, 250, 0.13);
-  color: #c4b5fd;
+  color: var(--color-ai-ink);
 }
 
 /* The one chip allowed to shout, because CRITICAL should. */
@@ -1707,6 +2027,7 @@ table.dt tbody tr:hover td {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
 }
 
 .scard-head {
@@ -1814,6 +2135,13 @@ table.dt tbody tr:hover td {
   text-align: left;
   position: relative;
   overflow: hidden;
+  transition: box-shadow 0.15s, transform 0.15s, border-color 0.15s;
+}
+
+.statcard:hover {
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-2px);
+  border-color: var(--accent-border);
 }
 
 /* A 3px status rail, the same device the hero card uses. */
@@ -1842,12 +2170,7 @@ table.dt tbody tr:hover td {
 }
 
 .statcard.is-clickable {
-  transition: transform 0.15s, border-color 0.15s;
-}
-
-.statcard.is-clickable:hover {
-  transform: translateY(-2px);
-  border-color: var(--accent-border);
+  cursor: pointer;
 }
 
 .statcard-top {
@@ -1858,7 +2181,7 @@ table.dt tbody tr:hover td {
 }
 
 .statcard-label {
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -1875,13 +2198,14 @@ table.dt tbody tr:hover td {
 }
 
 /*
- * The figure is the point of the card, so it gets the size. Dropped from 2rem
- * to 1.75rem: at 2rem four tiles in a row fight each other, and tabular-nums
- * already stops them jittering as values change.
+ * The figure is the point of the card, so it gets the size — 34px per the
+ * redesign brief's "Card Number" spec. tabular-nums stops the tiles jittering
+ * width as values change, which is what makes a size this size sit safely in
+ * a 4-across row without the row height fighting itself.
  */
 .statcard-value {
   font-family: var(--font-mono);
-  font-size: 1.75rem;
+  font-size: 2.125rem;
   font-weight: 500;
   line-height: 1.1;
   letter-spacing: -0.02em;
@@ -2208,7 +2532,7 @@ table.dt tbody tr:hover td {
 
 .prow:hover {
   border-color: var(--accent-border);
-  background: rgba(0, 123, 255, 0.08);
+  background: rgba(37, 99, 235, 0.08);
 }
 
 .prow-main {
@@ -2459,12 +2783,12 @@ table.dt tbody tr:hover td {
 /* ---------- notices ---------- */
 
 .notice-info {
-  border-color: rgba(0, 123, 255, 0.45);
-  background: rgba(0, 123, 255, 0.12);
+  border-color: rgba(37, 99, 235, 0.45);
+  background: rgba(37, 99, 235, 0.12);
 }
 
 .notice-info strong {
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .notice-danger {
@@ -2677,7 +3001,7 @@ table.dt tbody tr:hover td {
 }
 
 .pstep.is-running .pstep-state {
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .pstep.is-done {
@@ -2804,9 +3128,9 @@ table.dt tbody tr:hover td {
  */
 .assess-rail {
   position: sticky;
-  /* Clears the 52px sticky topbar, with a spacing step of breathing room. */
-  top: calc(52px + var(--s-4));
-  max-height: calc(100vh - 52px - var(--s-6));
+  /* Clears the sticky topbar, with a spacing step of breathing room. */
+  top: calc(var(--topbar-total) + var(--s-4));
+  max-height: calc(100vh - var(--topbar-total) - var(--s-6));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -2874,7 +3198,7 @@ table.dt tbody tr:hover td {
   padding: 2px var(--s-2);
   border-radius: var(--r-sm);
   background: rgba(167, 139, 250, 0.13);
-  color: #c4b5fd;
+  color: var(--color-ai-ink);
   font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.05em;
@@ -2915,7 +3239,7 @@ table.dt tbody tr:hover td {
   gap: var(--s-2);
   margin: var(--s-1) 0 0;
   padding-top: var(--s-3);
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-top: 1px solid var(--hair);
 }
 
 .aisummary-chips > div {
@@ -2960,7 +3284,7 @@ table.dt tbody tr:hover td {
 }
 
 .gauge-track {
-  stroke: rgba(255, 255, 255, 0.09);
+  stroke: var(--track);
 }
 
 .gauge-fill {
@@ -3233,7 +3557,7 @@ table.dt tbody tr:hover td {
 }
 
 .tab.is-active {
-  color: #fff;
+  color: var(--ink);
   border-bottom-color: var(--accent);
 }
 
@@ -3685,7 +4009,7 @@ table.dt tbody tr:hover td {
    or red is the person. The left border carries that on both panes. */
 .fpane-ai {
   border-left: 3px solid var(--blue);
-  background: rgba(0, 123, 255, 0.06);
+  background: rgba(37, 99, 235, 0.06);
 }
 
 .fpane-human {
@@ -3715,7 +4039,7 @@ table.dt tbody tr:hover td {
 }
 
 .fpane-ai .fpane-label {
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .fpane-human .fpane-label {
@@ -3845,9 +4169,14 @@ table.dt tbody tr:hover td {
   border: 1px solid rgba(16, 185, 129, 0.5);
 }
 
+/* Hover deepens the fill and pushes the label to maximum contrast. This was
+   #fff, which is right on the dark card but invisible on the pale mint the
+   same tint composites to on a light one. --ink flips (white / near-black),
+   so the "hover brightens toward the extreme" intent survives both ways.
+   Same for .btn-reject and .btn-field below. */
 .btn-confirm:hover {
   background: rgba(16, 185, 129, 0.34);
-  color: #fff;
+  color: var(--ink);
 }
 
 .btn-reject {
@@ -3858,7 +4187,7 @@ table.dt tbody tr:hover td {
 
 .btn-reject:hover {
   background: rgba(239, 68, 68, 0.3);
-  color: #fff;
+  color: var(--ink);
 }
 
 /* Page-level primary action only. */
@@ -3899,7 +4228,7 @@ table.dt tbody tr:hover td {
   height: 11px;
   border-radius: 50%;
   background: var(--blue);
-  box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.22);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22);
 }
 
 .timeline-line {
@@ -4311,7 +4640,7 @@ table.dt tbody tr:hover td {
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--color-fill-subtle);
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-weight: 700;
@@ -4372,7 +4701,7 @@ table.dt tbody tr:hover td {
   border-radius: var(--r-md);
   background: var(--accent-bg);
   border: 1px solid var(--accent-border);
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .importcard-head h3 {
@@ -4420,7 +4749,7 @@ table.dt tbody tr:hover td {
 .dropzone:hover,
 .dropzone.is-dragging {
   border-color: var(--blue);
-  background: rgba(0, 123, 255, 0.1);
+  background: rgba(37, 99, 235, 0.1);
   color: var(--soft);
 }
 
@@ -4501,8 +4830,8 @@ table.dt tbody tr:hover td {
 }
 
 .urlexamples button:hover {
-  background: rgba(0, 123, 255, 0.14);
-  color: var(--cyan);
+  background: rgba(37, 99, 235, 0.14);
+  color: var(--color-cyan-ink);
 }
 
 .samplelist {
@@ -4563,7 +4892,7 @@ table.dt tbody tr:hover td {
   border-radius: var(--r-md);
   border: 1px solid var(--accent-border);
   background: var(--accent-bg);
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .importprogress strong {
@@ -4601,7 +4930,7 @@ table.dt tbody tr:hover td {
 }
 
 .importprogress li.is-active {
-  color: #fff;
+  color: var(--ink);
   font-weight: 600;
 }
 
@@ -4948,8 +5277,12 @@ table.dt tbody tr:hover td {
   font-size: 0.68rem;
   padding: 0 0.375rem;
   border-radius: var(--r-pill);
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--color-fill-subtle);
   font-variant-numeric: tabular-nums;
+}
+
+.filterchip.is-active .filterchip-n {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .explorer-table th {
@@ -5639,7 +5972,7 @@ table.dt tbody tr:hover td {
 }
 
 .consumption-bar:hover {
-  background: #fff;
+  background: var(--color-blue-deep);
 }
 
 /* The comparison line is what carries the meaning — without it the bars are
@@ -5658,7 +5991,7 @@ table.dt tbody tr:hover td {
 .consumption-median i {
   flex: 1;
   height: 0;
-  border-top: 1px dashed rgba(255, 255, 255, 0.45);
+  border-top: 1px dashed var(--line-2);
 }
 
 .consumption-median b {
@@ -5848,7 +6181,7 @@ table.dt tbody tr:hover td {
   border-radius: var(--r-md);
   border: 1px solid var(--accent-border);
   background: var(--accent-bg);
-  color: #a9c2ff;
+  color: var(--color-accent-ink);
 }
 
 .riskpanel-protection strong {
@@ -5880,7 +6213,7 @@ table.dt tbody tr:hover td {
 
 .verdict.field {
   background: rgba(94, 200, 255, 0.18);
-  color: var(--cyan);
+  color: var(--color-cyan-ink);
   border: 1px solid rgba(94, 200, 255, 0.4);
 }
 
@@ -5894,7 +6227,7 @@ table.dt tbody tr:hover td {
 }
 
 .is-needs_field_visit .fpane-human .fpane-label {
-  color: var(--cyan);
+  color: var(--color-cyan-ink);
 }
 
 .fpane-outcome.needs_field_visit {
@@ -5903,13 +6236,13 @@ table.dt tbody tr:hover td {
 
 .btn-field {
   background: rgba(94, 200, 255, 0.16);
-  color: var(--cyan);
+  color: var(--color-cyan-ink);
   border: 1px solid rgba(94, 200, 255, 0.45);
 }
 
 .btn-field:hover {
   background: rgba(94, 200, 255, 0.3);
-  color: #fff;
+  color: var(--ink);
 }
 
 .fpane-field select {
@@ -5927,7 +6260,7 @@ table.dt tbody tr:hover td {
 
 .decision.d-needs_field_visit {
   background: rgba(94, 200, 255, 0.2);
-  color: var(--cyan);
+  color: var(--color-cyan-ink);
 }
 
 .decision-reason {
@@ -6186,6 +6519,13 @@ table.dt tbody tr:hover td {
   table.dt th,
   table.dt td {
     border-bottom: 1px solid #dde2ee !important;
+  }
+
+  /* The on-screen zebra/hover washes are white-alpha over blue; on paper
+     they'd render as grey bands over nothing. Flatten them. */
+  table.dt tbody tr:nth-child(even) td,
+  table.dt tbody tr:hover td {
+    background: transparent !important;
   }
 
   .decision,

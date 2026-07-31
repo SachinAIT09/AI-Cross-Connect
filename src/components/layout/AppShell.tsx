@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import { Header } from '../Header';
 import { Sidebar } from './Sidebar';
@@ -35,6 +36,7 @@ export const AppShell = ({
   children,
 }: AppShellProps) => {
   const [navOpen, setNavOpen] = useState(false);
+  const [navCollapsed, setNavCollapsed] = useState(false);
 
   // `/` opens the property lookup, the way every GIS console does it. Ignored
   // while the user is typing, so it never hijacks a real slash.
@@ -64,7 +66,7 @@ export const AppShell = ({
         onQuickSearch={onOpenSearch}
       />
 
-      <div className="shell-grid">
+      <div className={clsx('shell-grid', navCollapsed && 'is-collapsed')}>
         <Sidebar
           stage={stage}
           enabled={(s) => reachable.includes(s)}
@@ -72,6 +74,8 @@ export const AppShell = ({
           onNavigateAlways={onNavigateAlways}
           open={navOpen}
           onClose={() => setNavOpen(false)}
+          collapsed={navCollapsed}
+          onToggleCollapse={() => setNavCollapsed((v) => !v)}
         />
 
         <div className="shell-main">

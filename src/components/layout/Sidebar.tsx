@@ -1,5 +1,7 @@
 import { clsx } from 'clsx';
 import {
+  ChevronsLeft,
+  ChevronsRight,
   ClipboardCheck,
   Database,
   FileText,
@@ -58,7 +60,6 @@ const PRIMARY: NavItem[] = [
     icon: <Inbox size={17} />,
     stage: 'queue',
     matches: ['queue'],
-    hint: 'Your review queue',
   },
   {
     id: 'dash',
@@ -66,7 +67,6 @@ const PRIMARY: NavItem[] = [
     icon: <LayoutDashboard size={17} />,
     stage: 'dashboard',
     matches: ['dashboard'],
-    hint: 'Portfolio-wide KPIs',
   },
   {
     id: 'datasources',
@@ -74,7 +74,6 @@ const PRIMARY: NavItem[] = [
     icon: <Database size={17} />,
     stage: 'datasources',
     matches: ['datasources'],
-    hint: 'Import & validate parcels',
   },
   {
     id: 'assess',
@@ -91,7 +90,6 @@ const PRIMARY: NavItem[] = [
     // grouped by status instead (AssessmentIndexPage).
     alwaysAvailable: 'assessment',
     matches: ['overview', 'processing', 'assessment'],
-    hint: 'Open assessments, in progress or filed',
   },
   {
     id: 'report',
@@ -100,7 +98,6 @@ const PRIMARY: NavItem[] = [
     stage: 'report',
     alwaysAvailable: 'report',
     matches: ['report'],
-    hint: 'Filed determinations, by status',
   },
 ];
 
@@ -128,6 +125,9 @@ interface SidebarProps {
   onNavigateAlways: (stage: WorkflowStage) => void;
   open: boolean;
   onClose: () => void;
+  /** Desktop icon-rail mode. No effect on the mobile drawer — see index.css. */
+  collapsed: boolean;
+  onToggleCollapse: () => void;
 }
 
 export const Sidebar = ({
@@ -137,6 +137,8 @@ export const Sidebar = ({
   onNavigateAlways,
   open,
   onClose,
+  collapsed,
+  onToggleCollapse,
 }: SidebarProps) => {
   const renderItem = (item: NavItem) => {
     const active = item.matches?.includes(stage) ?? false;
@@ -202,7 +204,17 @@ export const Sidebar = ({
         onClick={onClose}
         aria-hidden="true"
       />
-      <aside className={clsx('sidebar', open && 'is-open')}>
+      <aside className={clsx('sidebar', open && 'is-open', collapsed && 'is-collapsed')}>
+        <button
+          type="button"
+          className="sidebar-collapse-btn"
+          onClick={onToggleCollapse}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+        </button>
+
         <div className="sidebar-section">
           <p className="sidebar-heading">Workspace</p>
           <ul className="navlist">{PRIMARY.map(renderItem)}</ul>

@@ -138,7 +138,7 @@ No test script exists.
 src/
 ├─ App.tsx                     Stage router, all app state, all handlers
 ├─ main.tsx                    StrictMode → ToastProvider → App
-├─ index.css                   Tokens + full design system (~5,350 lines)
+├─ index.css                   Tokens + full design system (~6,500 lines)
 │
 ├─ types/
 │  ├─ assessment.ts            Findings, reviews, decisions, reason codes
@@ -574,37 +574,70 @@ It also folds in the reconciliation result ("Imagery indicates 2 metered service
 
 ## 13. Design system
 
-A single stylesheet (`index.css`, ~5,350 lines): `@import "tailwindcss"`, an `@theme` token block, then hand-written component classes. Restyled twice this project: once to remove all glassmorphism, gradients and "consumer dashboard" flourishes; once again to correct an overcorrection that had gone too dark.
+A single stylesheet (`index.css`, ~6,500 lines): `@import "tailwindcss"`, an `@theme` token block, a `:root` alias block, a light-theme override block, then hand-written component classes.
 
-**PowerConnect navy, not glassmorphism.** An earlier revision put dark translucent card scrims with `backdrop-filter: blur(16px)` over a bright diagonal brand gradient. That is gone. The surface stack is five flat, opaque navy tones, each one step lighter than the ground it sits on:
+**PowerConnect.AI house style.** The module is styled to read as part of the PowerConnect.AI suite rather than as a standalone tool. Saturated blue surfaces, a gradient header band, an 18px card radius, soft elevation, and Inter throughout.
 
 ```
---color-canvas:  #0a1b38   page ground
---color-chrome:  #0c2044   topbar, sidebar
---color-surface: #102a55   cards and panels — the lightest plane
---color-raised:  #17376a   hover states, nested chips, row hover
---color-sunken:  #07162f   inputs and wells — recessed below the card
+--color-canvas:  #2D49D8   page ground
+--color-surface: #213A97   cards
+--color-sunken:  #1E327E   panels, inputs, wells
+--color-raised:  #2A4AB5   hover, nested chips, row hover
+--color-chrome:  #1A2D78   sidebar and topbar
+--grad-header:   linear-gradient(90deg, #1F3DBD, #3156F4)
 ```
 
-Exactly **one** gradient remains in the whole stylesheet: `--grad-brand`, a 28px circular avatar mark. Everything else — cards, badges, buttons, the risk rail — is a flat fill and a 1px hairline border (`--color-line`, `rgba(255,255,255,0.13)`). No `backdrop-filter` anywhere.
+Note the inversion: cards are **darker** than the canvas, not lighter. On a saturated ground, elevation is carried by border and shadow rather than by lightness. Accent is `#1E90FF` (buttons, active nav), hovering *lighter* to `#4FAEFF`; the table header is a bright `#2196F3` band.
 
-- **Self-hosted fonts.** DM Sans and IBM Plex Mono as local `.woff2`, latin subsets only. Self-hosted rather than CDN-linked because a CDN link risks a silent fallback — which had previously happened, with every glyph really rendering as Segoe UI.
-- **`@theme` tokens** use the `--color-*` namespace, required for Tailwind v4 to emit utilities. Each also lands in `:root` for the hand-written classes.
-- **A 4px spacing grid**, plus 2px and 6px hairline steps for micro-badges: `--s-1` (4px) through `--s-6` (32px). A file-wide sweep snapped every off-grid `padding`/`margin`/`gap` declaration onto this scale — 196 declarations across the stylesheet — and the sweep script is re-runnable, so a future change that reintroduces an arbitrary `0.85rem` is easy to catch again.
-- **Accessibility, measured, not assumed.** A CDP harness reads the *computed* color and background of every text role on every screen and calculates the actual contrast ratio against WCAG AA. Current result: **0 of 18 measured text roles fall below the 4.5:1 floor** (3:1 for large/bold text).
-- **One chip geometry, three roles** (`.tag` / `.pill` / `.chip-sector`); a three-step radius scale (`--r-sm` / `--r-md` / `--r-lg`).
+### Two themes
+
+**Dark is the default.** The `@theme` block *is* the dark theme, so a document with no `data-theme` attribute renders dark — which is what every first-time visitor and every demo gets. Light is opt-in via the header toggle.
+
+- **Mechanism.** Tailwind v4 compiles `@theme` into `@layer theme { :root, :host { … } }` and its utilities into `var(--color-…)` references — real custom properties, never inlined literals. An **unlayered** `:root[data-theme='light']` block therefore re-points both the Tailwind utilities and the hand-written rules at once, winning the cascade twice over (unlayered beats layered; `:root[data-theme]` out-specifies `:root`). No build config, no `@theme inline`, no `!important`.
+- **Chrome does not theme.** The sidebar and the gradient topbar stay dark in both themes, so the white PowerConnect wordmark needs no light variant. Only the content area flips. (Azure, Datadog and Linear all do the same — brand chrome is constant.)
+- **Alpha tints are theme-agnostic.** The ~170 status tints (`rgba(16,185,129,.2)` and friends) are *not* duplicated per theme: an alpha tint composites against whatever is behind it, so the same declaration is a deep green on the navy card and a pale mint on the white one. Only the paired `-ink` text tokens flip.
+- **The `-ink` values are measured, not chosen.** Because the tints are shared, the light inks are constrained by what those tints composite to over white. The obvious 700-weight picks fail: green `#15803d` lands at 4.15 and amber `#b45309` at 4.32, both under the 4.5:1 floor. The shipped values are `#166534` (5.90) and `#92400e` (6.10). Do not "correct" these back toward the intuitive tints.
+- **`data-theme` goes on `<html>`**, not on the app wrapper — `body` paints the page ground and sits outside React's `#root`.
+- **The preference is the only thing this app persists** (`localStorage`, key `pc-theme`). Everything else is deliberately lost on refresh (§14). A blocking inline script in `index.html` stamps the attribute before first paint; without it a light-theme user gets a dark flash on every load.
+
+### Conventions
+
+- **Self-hosted fonts.** Inter (400/500/600/700) and IBM Plex Mono as local `.woff2`, latin subsets only. Self-hosted rather than CDN-linked because a CDN link risks a silent fallback — which had previously happened, with every glyph really rendering as Segoe UI.
+- **`@theme` tokens** use the `--color-*` namespace, required for Tailwind v4 to emit utilities. Each also lands in `:root` as a shorter alias for the hand-written classes; the aliases are `var()` references, so re-pointing the `--color-*` source is enough to theme them.
+- **A 4px spacing grid**: `--s-1` (4px) through `--s-6` (32px).
+- **Radius scale** `--r-sm` / `--r-md` / `--r-lg` (18px cards), plus `--r-btn` (12px) and `--r-input` (10px) so buttons and inputs don't share a value with chips and badges.
+- **One chip geometry, three roles** (`.tag` / `.pill` / `.chip-sector`).
 - **Tabular numerals** on every figure that sits in a column or swaps in place.
 - **`prefers-reduced-motion`** collapses all transitions and stops the processing-screen ripple.
-- **Print stylesheet** re-grounds the theme to white, forces `print-color-adjust` on table headers and badges, avoids section breaks, and swaps the history timeline for its table.
+- **Print stylesheet** re-grounds to white with `!important` regardless of the active theme, forces `print-color-adjust` on table headers and badges, flattens the zebra striping, avoids section breaks, and swaps the history timeline for its table.
 
-**No flashy consumer-dashboard patterns, on purpose.** No animated hover lifts, no drop shadows under the topbar, no saturated gradient fills, no glassmorphism. The brief this section follows: an inspector using this for two hours a day should not be fighting decoration to find the number they need.
+### Accessibility
+
+Checked by parsing `index.css`, taking every rule that sets both a `background` and a `color`, resolving the token chain **per theme**, compositing the alpha layers, and computing the real ratio. 232 pairings across the two themes.
+
+Current state — 23 land under 4.5:1, in three groups:
+
+| Count | Pairing | Status |
+|---|---|---|
+| 18 | white on the brand accent `#1E90FF` — 3.24:1 | **Known, deliberate.** Brand colour, identical in both themes. |
+| 2 | white on the table header `#2196F3` — 3.12:1 | **Known, deliberate.** As above. |
+| 3 | cyan icons on `--raised` — 3.82:1 | **Passes.** Icons are graphical objects; the floor is 3:1, not 4.5:1. |
+
+So **every text pairing that is not on the brand blue clears AA in both themes.** The brand-blue group is flagged rather than silently fixed: several of those elements (uppercase 600-weight table headers, bold badges) clear the 3:1 large-text floor anyway, but `.btn-primary` at 13px/500 does not. Darkening it is a branding decision, not a styling one.
+
+Three fixes during the theming work were driven by these measurements rather than by eye, and should not be "tidied" back:
+- `--muted` / `--muted-dim` sit at **.72 alpha**, not .58/.66 — they are read on `--raised`, where the lower values measure 3.70:1 and 4.29:1.
+- Cyan and purple have separate `-ink` variants for use as text on their own tint; the decoration values are too close in hue (3.00–3.78:1).
+- The confirm / reject / field buttons use `var(--ink)` on hover rather than `#fff`, so the "hover goes to the extreme" cue survives in both directions.
+
+**Restyle history.** Three passes: glassmorphism and gradients stripped out; an overcorrection that had gone too dark walked back; then the current PowerConnect.AI blue theme, which reintroduced the gradient header, hover elevation and shadows **on purpose** — the earlier "no decoration" stance was a house style for a different brief.
 
 ---
 
 ## 14. Limitations
 
 **Architecture**
-- No backend, database or persistence — refresh loses everything, including the dataset library.
+- No backend or database. Refresh loses everything, including the dataset library — the sole exception is the light/dark preference, which is kept in `localStorage` under `pc-theme` (§13).
 - No routing (no deep links, no back button), no authentication, no multi-user.
 - One assessment in flight at a time.
 - No automated tests and no test tooling.
