@@ -82,6 +82,68 @@ export interface CisRecord {
   lastSurveyReturned: string | null;
 }
 
+/**
+ * Rate class as the billing system holds it. `Unclassified` is a real state —
+ * an imported row whose class column was blank or unrecognised — not a default
+ * worth hiding, because a misclassified connection is billed wrongly.
+ */
+export type CustomerClass =
+  | 'Residential'
+  | 'Commercial'
+  | 'Industrial'
+  | 'Institutional'
+  | 'Agricultural'
+  | 'Irrigation'
+  | 'Unclassified';
+
+export type ServiceStatus = 'Active' | 'Inactive' | 'Seasonal' | 'Final billed';
+
+/**
+ * Customer and service-connection facts from the utility billing/CIS system.
+ * This sits beside `CisRecord`, not inside it: the CIS record is the asset
+ * inventory (meters, assemblies, permits), this is the account behind it.
+ */
+export interface CustomerAccount {
+  customerName: string;
+  accountNumber: string;
+  customerClass: CustomerClass;
+  /**
+   * Kept as the utility's own string — '5/8"', '1 1/2"', '50mm'. A number would
+   * force a unit choice the source data does not make, and meter size is a
+   * catalogue label rather than a measurement.
+   */
+  meterSize: string | null;
+  serviceStatus: ServiceStatus;
+  /** 'Domestic', 'Domestic + Irrigation', 'Fire line', … */
+  connectionType: string | null;
+  serviceStartDate: string | null;
+}
+
+/** One supplementary charge line on the bill. */
+export interface BilledFee {
+  feeType: string;
+  amount: number;
+}
+
+/**
+ * Billing as reported by the utility. Every figure here is imported and shown
+ * verbatim — nothing in this app derives a charge from a rate table, because a
+ * derived figure would be ours to defend against the customer's actual bill.
+ *
+ * `null` means "not supplied", which the UI renders as an em dash. It must
+ * never be collapsed to 0: a connection with no billing data on file and a
+ * connection billed nothing are different facts.
+ */
+export interface BillingRecord {
+  monthlyServiceCharge: number | null;
+  additionalFees: BilledFee[];
+  totalMonthly: number | null;
+  totalAnnual: number | null;
+  lastBillDate: string | null;
+  /** Fiscal or calendar year the annual figure covers, e.g. '2025'. */
+  billingPeriod: string | null;
+}
+
 export type ConsumptionSignal = 'normal' | 'possible-auxiliary' | 'insufficient-data';
 
 /**
@@ -125,6 +187,8 @@ export interface PropertyRecord {
   };
   cis: CisRecord;
   consumption: ConsumptionProfile;
+  customer: CustomerAccount;
+  billing: BillingRecord;
 }
 
 /** A parcel with no utility record behind it — an ad-hoc coordinate lookup. */
@@ -154,6 +218,34 @@ export function emptyConsumption(): ConsumptionProfile {
     winterAverage: 0,
     districtSummerMedian: 0,
     signal: 'insufficient-data',
+  };
+}
+
+/**
+ * A parcel with no billing linkage yet. `serviceStatus` defaults to Active
+ * because an unlinked parcel is presumed in service until the utility says
+ * otherwise — every other field stays empty rather than being invented.
+ */
+export function emptyCustomerAccount(): CustomerAccount {
+  return {
+    customerName: '',
+    accountNumber: '',
+    customerClass: 'Unclassified',
+    meterSize: null,
+    serviceStatus: 'Active',
+    connectionType: null,
+    serviceStartDate: null,
+  };
+}
+
+export function emptyBilling(): BillingRecord {
+  return {
+    monthlyServiceCharge: null,
+    additionalFees: [],
+    totalMonthly: null,
+    totalAnnual: null,
+    lastBillDate: null,
+    billingPeriod: null,
   };
 }
 

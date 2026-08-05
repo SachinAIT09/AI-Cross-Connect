@@ -15,6 +15,7 @@ import {
 import type { ReactNode } from 'react';
 import type { PropertyRecord } from '../types/platform';
 import type { PropertyAssessment } from '../types/assessment';
+import { VISION_MODEL_LABEL } from '../services/vision';
 
 export interface StepOutcome {
   ok: boolean;
@@ -63,7 +64,7 @@ const STEPS: StepDef[] = [
   {
     id: 'vision',
     label: 'Running AI vision model',
-    detail: 'GPT-4o multimodal inference across the attached image set',
+    detail: `${VISION_MODEL_LABEL} — multimodal inference across the attached image set`,
     icon: <Cpu size={16} />,
     dwell: 1200,
     work: 'vision',

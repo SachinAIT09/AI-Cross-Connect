@@ -1,7 +1,9 @@
 import type { FindingCategory, PropertyAssessment } from '../types/assessment';
 import { CATEGORY_LABELS, isReviewStale, reasonLabel } from '../types/assessment';
+import type { PropertyRecord } from '../types/platform';
+import { feesTotal, moneyCell } from '../utils/billing';
 
-function download(filename: string, content: string, mimeType: string) {
+export function download(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -13,11 +15,18 @@ function download(filename: string, content: string, mimeType: string) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-export function exportAssessmentAsJson(assessment: PropertyAssessment) {
+export function exportAssessmentAsJson(assessment: PropertyAssessment, property?: PropertyRecord) {
   // `reviews` rides along in ...rest — the specialist decisions appear in the
   // export automatically, alongside the untouched aiFindings.
   const { images, ...rest } = assessment;
-  const payload = { ...rest, imageCount: images.length };
+  const payload = {
+    ...rest,
+    imageCount: images.length,
+    // Customer and billing are not part of PropertyAssessment — they belong to
+    // the property record — so they are attached explicitly rather than being
+    // silently absent from an export that claims to be the whole determination.
+    ...(property ? { customer: property.customer, billing: property.billing } : {}),
+  };
   download(
     `assessment-${assessment.id}.json`,
     JSON.stringify(payload, null, 2),
@@ -43,13 +52,76 @@ const NUMERIC = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/;
  *    formula; and a leading tab or CR is itself an injection vector. Both are
  *    matched here, not just a bare character at index 0.
  */
-function neutralizeFormula(value: string): string {
+export function neutralizeFormula(value: string): string {
   if (NUMERIC.test(value)) return value;
   return /^[\t\r]|^\s*[=+\-@]/.test(value) ? `'${value}` : value;
 }
 
-export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
+/**
+ * Serialises a rectangle of cells to CSV text, guarding every one against
+ * formula injection. Exported so the service-connection export shares this
+ * exact guard — a second copy of the escaping rules is a second place for them
+ * to be wrong.
+ */
+export function toCsv(rows: unknown[][]): string {
+  return rows
+    .map((row) =>
+      row
+        .map((cell) => {
+          const str = neutralizeFormula(String(cell ?? ''));
+          // \r belongs in this set as well as \n: a bare CR pasted in from Word
+          // ends the record for a strict CSV reader if it is left unquoted.
+          return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+        })
+        .join(',')
+    )
+    .join('\n');
+}
+
+export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?: PropertyRecord) {
   const f = assessment.aiFindings;
+
+  /*
+   * Customer and billing are appended as trailing columns, repeated on every
+   * row. Repetition is deliberate: this file is one row per finding category,
+   * so an analyst filtering to a single category must still see which
+   * connection it belongs to. New columns go on the END so anything already
+   * parsing this export by position keeps working — see the note below.
+   */
+  const billingHeader = property
+    ? [
+        'customer_name',
+        'account_number',
+        'customer_class',
+        'meter_size',
+        'service_status',
+        'connection_type',
+        'monthly_service_charge',
+        'additional_fees_total',
+        'total_billed_monthly',
+        'total_billed_annual',
+        'billing_period',
+      ]
+    : [];
+
+  const billingCells = property
+    ? [
+        property.customer.customerName,
+        property.customer.accountNumber,
+        property.customer.customerClass,
+        property.customer.meterSize ?? '',
+        property.customer.serviceStatus,
+        property.customer.connectionType ?? '',
+        moneyCell(property.billing.monthlyServiceCharge),
+        property.billing.additionalFees.length > 0
+          ? moneyCell(feesTotal(property.billing.additionalFees))
+          : '',
+        moneyCell(property.billing.totalMonthly),
+        moneyCell(property.billing.totalAnnual),
+        property.billing.billingPeriod ?? '',
+      ]
+    : [];
+
   const header = [
     // Original columns, unchanged and in the same order.
     'address',
@@ -69,6 +141,7 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
     // end so anything already parsing this file by position keeps working.
     'decision_reason',
     'decided_by',
+    ...billingHeader,
   ];
 
   // Iterating the label map rather than four hardcoded rows: a fifth category
@@ -94,6 +167,7 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
           review.note,
           reasonLabel(review.reasonCode) ?? '',
           review.decidedBy ?? '',
+          ...billingCells,
         ];
       })
     : [];
@@ -116,21 +190,11 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment) {
       '',
       '',
       '',
+      // Pad the registry row out to the full width so the file stays a
+      // rectangle when the billing columns are present.
+      ...billingHeader.map(() => ''),
     ],
   ];
 
-  const csv = rows
-    .map((row) =>
-      row
-        .map((cell) => {
-          const str = neutralizeFormula(String(cell ?? ''));
-          // \r belongs in this set as well as \n: a bare CR pasted in from Word
-          // ends the record for a strict CSV reader if it is left unquoted.
-          return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-        })
-        .join(',')
-    )
-    .join('\n');
-
-  download(`assessment-${assessment.id}.csv`, csv, 'text/csv');
+  download(`assessment-${assessment.id}.csv`, toCsv(rows), 'text/csv');
 }

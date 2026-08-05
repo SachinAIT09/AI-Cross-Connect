@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Ban,
+  Download,
   Loader2,
   Search,
   Table2,
@@ -13,8 +14,20 @@ import {
 import { SectionCard } from '../ui/SectionCard';
 import { AssessmentStatusBadge, RiskBadge, StatusBadge } from '../ui/StatusBadge';
 import type { Dataset, DatasetRow } from '../../types/dataSource';
+import { BILLING_RANGES, formatMoney, normalizeMeterSize } from '../../utils/billing';
+import { exportServiceConnectionsAsCsv } from '../../services/exportServiceConnections';
 
-type SortKey = 'propertyId' | 'address' | 'parcelNumber' | 'waterDistrict' | 'assessmentStatus' | 'riskTier' | 'lastAssessment';
+type SortKey =
+  | 'propertyId'
+  | 'address'
+  | 'parcelNumber'
+  | 'waterDistrict'
+  | 'customerClass'
+  | 'meterSize'
+  | 'totalMonthly'
+  | 'assessmentStatus'
+  | 'riskTier'
+  | 'lastAssessment';
 type FilterKey = 'all' | 'pending' | 'completed' | 'highRisk' | 'needsReview' | 'blocked';
 
 const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
@@ -22,10 +35,16 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
   { key: 'address', label: 'Address' },
   { key: 'parcelNumber', label: 'Parcel Number' },
   { key: 'waterDistrict', label: 'Water District' },
+  { key: 'customerClass', label: 'Customer Class' },
+  { key: 'meterSize', label: 'Meter Size' },
+  { key: 'totalMonthly', label: 'Monthly Bill' },
   { key: 'assessmentStatus', label: 'Assessment Status' },
   { key: 'riskTier', label: 'Risk' },
   { key: 'lastAssessment', label: 'Last Assessment' },
 ];
+
+/** The four independent dropdown dimensions, ANDed with each other and the chip. */
+const ANY = 'any';
 
 const RISK_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
@@ -74,6 +93,10 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
   const [filter, setFilter] = useState<FilterKey>('all');
   const [sortKey, setSortKey] = useState<SortKey>('propertyId');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [classFilter, setClassFilter] = useState<string>(ANY);
+  const [meterFilter, setMeterFilter] = useState<string>(ANY);
+  const [billFilter, setBillFilter] = useState<string>(ANY);
+  const [riskFilter, setRiskFilter] = useState<string>(ANY);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   // Sort/filter changes are transitions so the table can repaint without
@@ -118,19 +141,49 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
     () =>
       dataset.records.map((r) => ({
         record: r,
-        haystack: [r.propertyId, r.address, r.parcelNumber, r.waterDistrict, r.customerId]
+        haystack: [
+          r.propertyId,
+          r.address,
+          r.parcelNumber,
+          r.waterDistrict,
+          r.customerId,
+          r.customerName,
+          r.customerClass,
+          r.meterSize ?? '',
+        ]
           .join(' ')
           .toLowerCase(),
       })),
     [dataset.records]
   );
 
+  /*
+   * Dropdown options come from the rows actually loaded, not a hardcoded list:
+   * a property extract has no meter sizes at all, and offering an empty filter
+   * would imply the data is there and simply matched nothing.
+   */
+  const classOptions = useMemo(
+    () => [...new Set(dataset.records.map((r) => r.customerClass))].sort(),
+    [dataset.records]
+  );
+  const meterOptions = useMemo(() => {
+    const sizes = dataset.records
+      .map((r) => normalizeMeterSize(r.meterSize))
+      .filter((s): s is string => Boolean(s));
+    return [...new Set(sizes)].sort((a, b) => COLLATOR.compare(a, b));
+  }, [dataset.records]);
+
   const visible = useMemo(() => {
     const matcher = FILTERS.find((f) => f.key === filter)!.match;
+    const billRange = BILLING_RANGES.find((b) => b.key === billFilter);
 
     const filtered = searchIndex
       .filter(({ record, haystack }) => {
         if (!matcher(record)) return false;
+        if (classFilter !== ANY && record.customerClass !== classFilter) return false;
+        if (meterFilter !== ANY && normalizeMeterSize(record.meterSize) !== meterFilter) return false;
+        if (billRange && !billRange.match(record.totalMonthly)) return false;
+        if (riskFilter !== ANY && (record.riskTier ?? '') !== riskFilter) return false;
         if (terms.length === 0) return true;
         return terms.every((t) => haystack.includes(t));
       })
@@ -143,11 +196,19 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
       if (sortKey === 'riskTier') {
         return ((RISK_RANK[a.riskTier ?? ''] ?? 0) - (RISK_RANK[b.riskTier ?? ''] ?? 0)) * dir;
       }
+      if (sortKey === 'totalMonthly') {
+        // Numeric, and unbilled connections always sort last regardless of
+        // direction — a null is absent data, not the cheapest connection.
+        if (a.totalMonthly === null && b.totalMonthly === null) return 0;
+        if (a.totalMonthly === null) return 1;
+        if (b.totalMonthly === null) return -1;
+        return (a.totalMonthly - b.totalMonthly) * dir;
+      }
       const av = String(a[sortKey] ?? '');
       const bv = String(b[sortKey] ?? '');
       return COLLATOR.compare(av, bv) * dir;
     });
-  }, [searchIndex, terms, filter, sortKey, sortDir]);
+  }, [searchIndex, terms, filter, sortKey, sortDir, classFilter, meterFilter, billFilter, riskFilter]);
 
   const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
   const current = Math.min(page, pageCount - 1);
@@ -172,9 +233,24 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
       subtitle={`${dataset.rows.toLocaleString()} records from ${dataset.name}`}
       icon={<Table2 size={16} />}
       actions={
-        <>
+        <div className="scard-actionrow">
           <StatusBadge tone="info">{visible.length.toLocaleString()} shown</StatusBadge>
-        </>
+          {/*
+            Exports what is on screen, not the whole dataset — the filters above
+            are how an analyst scopes "active residential connections", and an
+            export that silently ignored them would be the wrong spreadsheet.
+          */}
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={() => exportServiceConnectionsAsCsv(visible, dataset.name)}
+            disabled={visible.length === 0}
+            title="Download the filtered rows as a service-connection spreadsheet"
+          >
+            <Download size={14} />
+            Export CSV
+          </button>
+        </div>
       }
     >
       {/* ------------------------- controls ------------------------- */}
@@ -245,6 +321,93 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
         ))}
       </div>
 
+      {/*
+        Four independent dimensions, so selects rather than more chips: the
+        chips above are mutually exclusive by design, and these AND with each
+        other, with the active chip and with the search terms.
+      */}
+      <div className="explorer-selects" role="group" aria-label="Customer, meter, billing and risk filters">
+        <label className="explorer-select">
+          Customer class
+          <select
+            value={classFilter}
+            onChange={(e) => {
+              setClassFilter(e.target.value);
+              setPage(0);
+            }}
+            className="input-focus"
+          >
+            <option value={ANY}>All classes</option>
+            {classOptions.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="explorer-select">
+          Meter size
+          <select
+            value={meterFilter}
+            onChange={(e) => {
+              setMeterFilter(e.target.value);
+              setPage(0);
+            }}
+            className="input-focus"
+            disabled={meterOptions.length === 0}
+          >
+            <option value={ANY}>
+              {meterOptions.length === 0 ? 'No meter sizes in this dataset' : 'All meter sizes'}
+            </option>
+            {meterOptions.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="explorer-select">
+          Billing range
+          <select
+            value={billFilter}
+            onChange={(e) => {
+              setBillFilter(e.target.value);
+              setPage(0);
+            }}
+            className="input-focus"
+          >
+            <option value={ANY}>Any monthly bill</option>
+            {BILLING_RANGES.map((b) => (
+              <option key={b.key} value={b.key}>
+                {b.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="explorer-select">
+          Risk
+          <select
+            value={riskFilter}
+            onChange={(e) => {
+              setRiskFilter(e.target.value);
+              setPage(0);
+            }}
+            className="input-focus"
+          >
+            <option value={ANY}>Any risk tier</option>
+            {(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+            <option value="">Not yet assessed</option>
+          </select>
+        </label>
+      </div>
+
       {/* ------------------------- table ------------------------- */}
       {rows.length === 0 ? (
         <div className="emptystate">
@@ -290,18 +453,33 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
                       }
                     }}
                   >
+                    {/*
+                      Cells clip to one line (see .explorer-table in index.css),
+                      so each carries its own `title`. Without it a truncated
+                      address would be unrecoverable — the row-level title only
+                      says "Open property overview".
+                    */}
                     <td className="mono text-soft">{r.propertyId}</td>
                     <td>
-                      <span className="cell-strong">{r.address || '—'}</span>
+                      <span className="cell-strong" title={r.address || undefined}>
+                        {r.address || '—'}
+                      </span>
                       {blocked && (
-                        <span className="cell-blocked">
+                        <span className="cell-blocked" title={r.blockedReason ?? undefined}>
                           <Ban size={10} />
                           {r.blockedReason}
                         </span>
                       )}
                     </td>
-                    <td className="mono text-soft">{r.parcelNumber || '—'}</td>
-                    <td className="text-soft">{r.waterDistrict || '—'}</td>
+                    <td className="mono text-soft" title={r.parcelNumber || undefined}>
+                      {r.parcelNumber || '—'}
+                    </td>
+                    <td className="text-soft" title={r.waterDistrict || undefined}>
+                      {r.waterDistrict || '—'}
+                    </td>
+                    <td className="text-soft">{r.customerClass}</td>
+                    <td className="mono text-soft">{r.meterSize || '—'}</td>
+                    <td className="mono text-soft">{formatMoney(r.totalMonthly)}</td>
                     <td>
                       <AssessmentStatusBadge status={r.assessmentStatus} />
                     </td>

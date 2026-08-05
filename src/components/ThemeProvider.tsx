@@ -10,17 +10,23 @@ interface ThemeProviderProps {
 /**
  * Reads the stored preference.
  *
- * Dark is the default and the fallback for everything: no stored value, an
+ * Light is the default and the fallback for everything: no stored value, an
  * unrecognised value, or a `localStorage` that throws (Safari private mode,
- * or an embedded context where storage is blocked). The OS `prefers-color-scheme`
- * is deliberately NOT consulted — the product should demo in brand colours on
- * a first visit regardless of the machine it is opened on.
+ * or an embedded context where storage is blocked).
+ *
+ * Every enterprise console this product sits beside — Salesforce, ServiceNow,
+ * Dynamics, ArcGIS Online, Azure Portal — opens light, and utility staff read
+ * these screens for hours under office lighting. Dark remains one click away
+ * and is fully supported; it is a preference, not the front door.
+ *
+ * The OS `prefers-color-scheme` is deliberately NOT consulted: a demo should
+ * look identical on every machine it is opened on.
  */
 function readStoredTheme(): Theme {
   try {
-    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark';
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
   } catch {
-    return 'dark';
+    return 'light';
   }
 }
 

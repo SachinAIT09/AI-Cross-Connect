@@ -32,6 +32,7 @@ import type {
 } from '../types/assessment';
 import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { WellDatasetProvider } from '../services/wellDataset';
+import { VISION_MODEL_LABEL } from '../services/vision';
 
 type TabId = 'detections' | 'review' | 'records' | 'registry' | 'history';
 
@@ -120,7 +121,7 @@ export const AssessmentPage = ({
           <>
             <StatusBadge tone="ai">
               <Sparkles size={12} />
-              GPT-4o vision
+              {VISION_MODEL_LABEL}
             </StatusBadge>
             <StatusBadge tone={allDecided ? 'ok' : 'warn'}>
               {decided} of {categories.length} categories reviewed
@@ -181,7 +182,7 @@ export const AssessmentPage = ({
       */}
       <div className="assess-layout">
         <div className="assess-main">
-          <AiSummaryCard summary={summary} modelLabel="GPT-4o vision" generatedAt={analysedAt} />
+          <AiSummaryCard summary={summary} modelLabel={VISION_MODEL_LABEL} generatedAt={analysedAt} />
 
       {/*
         REMOVED: a five-tile KPI strip.
@@ -244,6 +245,8 @@ export const AssessmentPage = ({
           <ReviewForm
             assessment={assessment}
             cis={property.cis}
+            customer={property.customer}
+            billing={property.billing}
             onUpdateFindings={onUpdateFindings}
             onDecideCategory={onDecideCategory}
             onUndoCategory={onUndoCategory}

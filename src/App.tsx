@@ -12,7 +12,7 @@ import { AssessmentIndexPage } from './pages/AssessmentIndexPage';
 import { ReportPage } from './pages/ReportPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import type { DataSourceStep } from './pages/DataSourcesPage';
-import { analyzePropertyImages } from './services/openai';
+import { analyzePropertyImages } from './services/vision';
 import { wellDatasetProviders } from './services/wellDataset';
 import { geocodeAddress } from './services/geocode';
 import { exportAssessmentAsCsv, exportAssessmentAsJson } from './services/exportAssessment';
@@ -601,6 +601,12 @@ function App() {
         recordedMeters: property?.cis.meterCount ?? 0,
         assemblyOnFile: property?.cis.backflowAssembly.present ?? false,
         consumptionSignal: property?.consumption.signal ?? 'insufficient-data',
+        // Business context for the narrative only — `assessRisk` above is not
+        // given any of this, by design.
+        customerClass: property?.customer.customerClass,
+        meterSize: property?.customer.meterSize ?? null,
+        monthlyBill: property?.billing.totalMonthly ?? null,
+        serviceStatus: property?.customer.serviceStatus,
       }),
     [assessment.aiFindings, assessment.wellMatch, risk, assessment.images.length, property]
   );
@@ -785,11 +791,11 @@ function App() {
               history={history}
               analysedAt={analysedAt}
               onExportJson={() => {
-                exportAssessmentAsJson(assessment);
+                exportAssessmentAsJson(assessment, property ?? undefined);
                 showToast('Exported JSON.');
               }}
               onExportCsv={() => {
-                exportAssessmentAsCsv(assessment);
+                exportAssessmentAsCsv(assessment, property ?? undefined);
                 showToast('Exported CSV.');
               }}
               /*

@@ -2,6 +2,7 @@ import type { AssessmentFindings, WellDatasetMatch } from '../types/assessment';
 import type { RiskResult } from './risk';
 import { HIGH_CONFIDENCE } from './confidence';
 import { classifyRelevance, formatDistance } from './distance';
+import { formatMoney } from './billing';
 
 /**
  * Builds the plain-English assessment narrative shown above the findings.
@@ -41,7 +42,21 @@ export function buildSummary(
   wellMatch: WellDatasetMatch | null,
   risk: RiskResult,
   imageCount: number,
-  context?: { recordedMeters: number; assemblyOnFile: boolean; consumptionSignal: string }
+  context?: {
+    recordedMeters: number;
+    assemblyOnFile: boolean;
+    consumptionSignal: string;
+    /**
+     * Customer and billing context. These enrich what the summary *says* and
+     * appear in the highlights, but nothing here is allowed to change a
+     * conclusion — the risk model does not read them, and the sentence they
+     * produce says so explicitly.
+     */
+    customerClass?: string;
+    meterSize?: string | null;
+    monthlyBill?: number | null;
+    serviceStatus?: string;
+  }
 ): AssessmentSummary {
   if (!findings) {
     return {
@@ -184,6 +199,29 @@ export function buildSummary(
     );
   }
 
+  /*
+   * Account context, stated as background and nothing more.
+   *
+   * The wording is deliberate: it names the class, meter and charge, then says
+   * outright that none of it moved the score. An inspector reading a billing
+   * figure inside an AI summary would otherwise reasonably assume the model
+   * weighed it — and a bill is not evidence of a cross-connection.
+   */
+  if (context?.customerClass && context.customerClass !== 'Unclassified') {
+    const account = [
+      `billed as ${context.customerClass.toLowerCase()}`,
+      context.meterSize ? `on a ${context.meterSize} meter` : null,
+      context.monthlyBill !== null && context.monthlyBill !== undefined
+        ? `at ${formatMoney(context.monthlyBill)} per month`
+        : null,
+    ].filter(Boolean);
+    if (account.length > 1) {
+      detail.push(
+        `For business context, this service connection is ${joinNaturally(account as string[])}. Billing is recorded alongside the assessment and is not an input to the risk score.`
+      );
+    }
+  }
+
   detail.push(
     risk.tier === 'LOW'
       ? 'This property does not currently require inspector escalation.'
@@ -196,7 +234,20 @@ export function buildSummary(
     (f) => f.confidence >= HIGH_CONFIDENCE
   ).length;
 
+  /*
+   * Account facts lead the highlights because they frame everything after
+   * them — an inspector wants to know what kind of connection this is before
+   * reading what the model saw on it. They are omitted rather than shown empty
+   * when the billing extract had nothing for this account.
+   */
   const highlights = [
+    ...(context?.customerClass && context.customerClass !== 'Unclassified'
+      ? [{ label: 'Customer class', value: context.customerClass }]
+      : []),
+    ...(context?.meterSize ? [{ label: 'Meter size', value: context.meterSize }] : []),
+    ...(context?.monthlyBill !== null && context?.monthlyBill !== undefined
+      ? [{ label: 'Monthly bill', value: formatMoney(context.monthlyBill) }]
+      : []),
     { label: 'Assets flagged', value: `${detectedCount} of 4` },
     { label: 'High confidence', value: String(highConfidence) },
     { label: 'Meters seen', value: String(findings.meters.count) },
@@ -204,6 +255,7 @@ export function buildSummary(
       label: 'Registry',
       value: wellMatch ? `${wellMatch.recordCount} record(s)` : 'Not checked',
     },
+    { label: 'Overall risk', value: risk.tier },
   ];
 
   return { headline, detail, highlights };

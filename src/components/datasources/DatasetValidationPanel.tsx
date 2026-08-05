@@ -10,7 +10,7 @@ import {
 import { SectionCard } from '../ui/SectionCard';
 import { StatusBadge } from '../ui/StatusBadge';
 import type { CheckLevel, Dataset } from '../../types/dataSource';
-import { DATASET_STATUS_TONE, IMPORT_METHOD_LABEL } from '../../types/dataSource';
+import { DATASET_KIND_LABEL, DATASET_STATUS_TONE, IMPORT_METHOD_LABEL } from '../../types/dataSource';
 
 const LEVEL_ICON: Record<CheckLevel, typeof Check> = {
   pass: Check,
@@ -60,6 +60,10 @@ export const DatasetValidationPanel = ({
         <div>
           <dt>Dataset name</dt>
           <dd>{dataset.name}</dd>
+        </div>
+        <div>
+          <dt>Dataset type</dt>
+          <dd>{DATASET_KIND_LABEL[dataset.kind]}</dd>
         </div>
         <div>
           <dt>Import method</dt>

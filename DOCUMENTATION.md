@@ -124,11 +124,36 @@ No test script exists.
 
 | Variable | Used by | Required |
 |---|---|---|
-| `VITE_OPENAI_API_KEY` | `services/openai.ts` | Yes — analysis throws a clear error without it |
+| `VITE_AI_PROVIDER` | `services/vision.ts` | No — `bedrock` (default) or `openai` |
+| `VITE_AWS_REGION` | `services/bedrock.ts` | When provider is `bedrock` |
+| `VITE_AWS_ACCESS_KEY_ID` | `services/bedrock.ts` | When provider is `bedrock` |
+| `VITE_AWS_SECRET_ACCESS_KEY` | `services/bedrock.ts` | When provider is `bedrock` |
+| `VITE_OPENAI_API_KEY` | `services/openai.ts` | When provider is `openai` |
 
-`.env` is gitignored. Geocoding and all five registries need no key.
+`.env` is gitignored; `.env.example` lists the names. Geocoding and all five registries need no key.
 
-**Security:** the OpenAI client is constructed with `dangerouslyAllowBrowser: true`, so the key is bundled into client-side JavaScript and readable by anyone who loads the page. Acceptable for a local demo only — proxy it through a backend before hosting.
+**Security:** both providers run in the browser with `dangerouslyAllowBrowser: true`, so their credentials are bundled into client-side JavaScript and readable by anyone who loads the page. Acceptable for a local demo only — proxy through a backend before hosting.
+
+**The AWS credentials are the worse of the two.** An exposed OpenAI key buys an attacker inference on one account; an exposed AWS key pair is account-scoped and reaches whatever else its IAM principal can touch. The key must belong to a dedicated IAM user carrying only the policy below. A backend proxy or a Cognito Identity Pool (short-lived, IAM-scoped credentials) is the actual fix.
+
+### Required IAM policy
+
+`services/bedrock.ts` calls Claude **Sonnet 4.5** through Bedrock's `InvokeModel` endpoint on
+`bedrock-runtime`, so the IAM action is **`bedrock:InvokeModel`**.
+
+Bedrock's newer Mantle endpoint (`bedrock-mantle.{region}.api.aws`) needs a *different* action,
+`bedrock-mantle:CreateInference`, and serves a different model set (Opus 4.7+, Opus 5, Sonnet 5,
+Haiku 4.5, Fable 5 — Sonnet 4.5 is not on it). Granting the wrong action produces a 403 naming the
+action you did not grant, which reads as though no policy were attached at all.
+
+The full policy, resource-tightening guidance, and a table mapping each 403 message to its cause are
+in [`aws/README.md`](aws/README.md); the attachable policy is
+[`aws/bedrock-invokemodel-policy.json`](aws/bedrock-invokemodel-policy.json).
+
+Also required, and separate from IAM: **model access** under AWS Console → Bedrock → Model access.
+IAM governs whether the principal may call the API; model access governs whether the account may use
+that model. Change `BEDROCK_MODEL_ID` in `services/bedrock.ts` to switch model — nothing else in the
+code depends on the choice.
 
 ---
 
@@ -643,7 +668,8 @@ Three fixes during the theming work were driven by these measurements rather tha
 - No automated tests and no test tooling.
 
 **Security**
-- **`dangerouslyAllowBrowser: true` exposes the OpenAI key to every client.** The key is read from `VITE_OPENAI_API_KEY` rather than a source literal, so it is gitignored and swappable per environment — but Vite still inlines it into the built bundle at compile time, where anyone can read it out of DevTools. Moving the call behind a backend proxy is the only actual fix. Do not host this build publicly, and keep a spend cap on the key.
+- **`dangerouslyAllowBrowser: true` exposes the vision provider's credentials to every client.** They are read from `.env` rather than source literals, so they are gitignored and swappable per environment — but Vite still inlines them into the built bundle at compile time, where anyone can read them out of DevTools. Moving the call behind a backend proxy is the only actual fix. Do not host this build publicly, and keep a spend cap on the key.
+- **With `VITE_AI_PROVIDER=bedrock` the exposure is larger, not equal.** An OpenAI key buys inference on one account; an AWS key pair is account-scoped. Scope the IAM user to `bedrock:InvokeModel` on the single model (§4 and `aws/README.md`), rotate on any exposure, and prefer a Cognito Identity Pool (short-lived, scoped credentials) or a backend proxy over static keys.
 - **Two keys are known to have been exposed and both must be rotated.** One was hardcoded in `services/openai.ts` and is committed to git history (`58f29ca`) — removing it from the working tree does not remove it from history; the other is the current `.env` value, which is compiled into every `dist/` build produced so far.
 - `index.html` loads its favicon from a remote LinkedIn CDN URL rather than the local `public/favicon.svg`.
 

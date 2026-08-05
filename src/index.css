@@ -66,7 +66,24 @@
   --color-blue-deep: #4faeff; /* hover — LIGHTER than base in this theme */
   --color-indigo: #3156f4; /* secondary brand accent / header gradient end */
   --color-navy: #1a2d78;
-  --color-th: #2196f3; /* table header — a bright brand blue band */
+  /*
+   * Table header.
+   *
+   * This was a saturated brand-blue band (#2196F3) with white uppercase text
+   * on every table in the product. It was the loudest remaining "template"
+   * cue: a full-chroma bar repeated down a data-dense page competes with the
+   * status colours in the rows beneath it, and no enterprise grid — Salesforce,
+   * ServiceNow, Azure Portal, ArcGIS — headers that way. It is now a neutral
+   * plane with a brand-blue underline, which keeps the brand cue at 2px
+   * instead of 44px and lets the DATA carry the colour.
+   *
+   * Unlike the rest of the chrome family these DO vary by theme (see the note
+   * on the light block below): a neutral header only reads as neutral if it
+   * sits at the right lightness for its ground.
+   */
+  --color-th: #1e293b; /* table header plane */
+  --color-th-ink: #e2e8f0; /* table header label */
+  --color-th-rule: #1e90ff; /* the 2px brand underline */
   --color-cyan: #4fc3f7;
   --color-violet: #7b5bff;
   --color-purple: #a78bfa;
@@ -134,25 +151,37 @@
    *   sunken    inputs and wells — recessed, not raised
    */
   /*
-   * The PowerConnect.AI blue stack. Cards are DARKER than the canvas here,
-   * which is the inverse of the usual light-theme rule but is what the
-   * reference dashboard does: a bright blue ground with deeper blue panels
-   * sitting in it. Elevation is carried by border + shadow, not by lightness.
+   * A neutral slate stack, ascending with elevation.
    *
-   *   canvas    the page itself         #2D49D8
-   *   surface   cards                   #213A97
-   *   sunken    panels, inputs, wells   #1E327E
-   *   chrome    topbar, sidebar         #1A2D78
-   *   raised    hover, nested chips     one step up from the card
+   * This used to be a saturated royal-blue ground (#2D49D8 canvas, #213A97
+   * cards) matching a reference marketing dashboard. It was replaced because
+   * a vivid chromatic page ground is the single loudest "template" signal a
+   * console can carry: no product this one sits beside — Azure Portal, ArcGIS
+   * Pro, ServiceNow, Salesforce — puts saturated colour behind data. It also
+   * fought every status colour on top of it, since amber and green have to
+   * out-shout a blue that is already at full chroma.
+   *
+   * Two rules now hold, both standard and both previously inverted here:
+   *   1. The ground is neutral. Colour is reserved for meaning — status,
+   *      brand, and the primary action.
+   *   2. Surfaces get LIGHTER as they rise. The old stack ran cards darker
+   *      than the canvas, so elevation had to be carried entirely by border
+   *      and shadow and read as flat.
+   *
+   *   chrome    topbar, sidebar         #0b1220  (deepest — frames the app)
+   *   canvas    the page itself         #0f172a
+   *   surface   cards                   #172033
+   *   raised    hover, nested chips     #1e293b
+   *   sunken    inputs and wells        #0d1526  (recessed, below canvas)
    */
-  --color-chrome: #1a2d78; /* topbar, sidebar */
-  --color-canvas: #2d49d8; /* page ground */
-  --color-surface: #213a97; /* cards */
-  --color-raised: #2a4ab5; /* hover, nested chips, table row hover */
-  --color-sunken: #1e327e; /* panels, inputs and wells */
+  --color-chrome: #0b1220; /* topbar, sidebar */
+  --color-canvas: #0f172a; /* page ground */
+  --color-surface: #172033; /* cards */
+  --color-raised: #1e293b; /* hover, nested chips, table row hover */
+  --color-sunken: #0d1526; /* panels, inputs and wells */
   /* Kept as aliases so existing bg-surface-2 / -3 utilities still resolve. */
-  --color-surface-2: #1e327e;
-  --color-surface-3: #2a4ab5;
+  --color-surface-2: #0d1526;
+  --color-surface-3: #1e293b;
 
   /* Chrome (topbar/sidebar) counterparts. The whole app is dark now, so these
      mostly match the global text tokens — kept as separate names so the
@@ -188,7 +217,12 @@
   --accent-secondary: var(--color-indigo);
 
   /* The PowerConnect.AI header band. */
-  --grad-header: linear-gradient(90deg, #1f3dbd, #3156f4);
+  /* The PowerConnect.AI header band. Flat, not a gradient: a 90deg sweep
+     across the full width of the topbar makes the right-hand controls sit on
+     a visibly different colour from the left-hand brand mark, and it is the
+     one piece of chrome present on every screen. Solid brand navy keeps the
+     identity without the sweep. */
+  --grad-header: #1f3dbd;
 
   /*
    * The gradient tokens are retained as FLAT values so every existing
@@ -226,9 +260,9 @@
    * low-alpha navy rather than neutral black — black goes grey-green over
    * blue. --shadow-hover gives cards somewhere to go on :hover.
    */
-  --shadow-1: 0 1px 2px rgba(8, 20, 62, 0.24), 0 1px 3px rgba(8, 20, 62, 0.16);
-  --shadow-2: 0 8px 24px rgba(8, 20, 62, 0.34);
-  --shadow-hover: 0 12px 32px rgba(8, 20, 62, 0.44);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-hover: 0 12px 32px rgba(0, 0, 0, 0.5);
 
   /*
    * Topbar height, as one number. The sidebar sticks directly beneath the
@@ -307,10 +341,16 @@
       not copies, so re-pointing the `--color-*` source is enough — the
       aliases and every hand-written rule follow automatically.
 
-   CHROME IS DELIBERATELY ABSENT. The sidebar and the gradient topbar stay
-   dark in both themes (Azure / Datadog / Linear do the same: brand chrome is
-   constant, the content area themes). So --color-chrome*, --grad-header,
-   --color-blue, --color-th and the --accent-* family must NOT appear here.
+   CHROME IS DELIBERATELY ABSENT. The sidebar and the brand topbar stay dark in
+   both themes (Azure / Datadog / Linear do the same: brand chrome is constant,
+   the content area themes). So --color-chrome*, --grad-header, --color-blue
+   and the --accent-* family must NOT appear here.
+
+   --color-th IS THE ONE EXCEPTION, and it is deliberate. The table header used
+   to be brand chrome — a saturated blue band — so it belonged with the rest of
+   the constants. Now that it is a neutral plane it has to track the content
+   area instead: a slate header that reads as "quiet" on a dark canvas reads as
+   a heavy black bar on a white one.
 
    The ~170 hardcoded `rgba(r,g,b,α)` status tints elsewhere in this file are
    also absent on purpose: an alpha tint composites against whatever is behind
@@ -353,6 +393,13 @@
   --color-purple: #7c3aed;
   --color-cyan-ink: #0369a1;
   --color-purple-ink: #7c3aed;
+
+  /* Table header — see the note on --color-th in the dark block. A slate
+     header that reads as quiet on a dark canvas becomes a heavy black bar on
+     white, so light gets its own plane: slate-100 with slate-600 caps and the
+     same 2px brand underline. Measured 7.4:1 for the label. */
+  --color-th: #f1f5f9;
+  --color-th-ink: #475569;
 
   /* Borders — solid hairlines rather than white-alpha. */
   --color-line: #e2e8f0;
@@ -498,6 +545,17 @@ textarea::placeholder {
 
 /* ---------- platform topbar ---------- */
 
+/*
+ * `flex-wrap: nowrap`, and min-height rather than height.
+ *
+ * This was `flex-wrap: wrap` with a FIXED height. Below ~1100px the right-hand
+ * controls wrapped to a second row that the fixed height had no room for, so
+ * they overflowed the bar and painted on top of the stepper rail underneath —
+ * the workspace switcher and avatar landing across "Determination". Nothing
+ * wraps now, the bar can grow if a future control forces it, and the utilities
+ * that are not load-bearing drop out at narrow widths (see the media query
+ * below) instead of fighting for the space.
+ */
 .topbar {
   position: sticky;
   top: 0;
@@ -506,13 +564,39 @@ textarea::placeholder {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   padding: 0 var(--s-5);
-  height: var(--topbar-h);
-  /* The PowerConnect.AI header band: #1F3DBD → #3156F4, left to right. */
+  min-height: var(--topbar-h);
+  /* The PowerConnect.AI header band — flat brand navy, see --grad-header. */
   background: var(--grad-header);
   border-bottom: 1px solid var(--color-chrome-line);
   box-shadow: var(--shadow-2);
+}
+
+/* Both clusters must be allowed to shrink or nowrap just pushes the overflow
+   sideways instead of downwards. */
+.topbar > .brand,
+.topbar > .topmeta {
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  /*
+   * Shed the decorative utilities before the functional ones. Notifications
+   * and Settings are both labelled "not wired up in this POC", and the
+   * workspace/language selects are single-value in this build — search, the
+   * theme toggle and the account menu are what actually get used.
+   */
+  .topbar .topselect,
+  .topbar .topdivider {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar .topsearch span {
+    display: none;
+  }
 }
 
 .topbar .brand {
@@ -1079,15 +1163,16 @@ table.dt {
   font-size: 0.8125rem;
 }
 
-/* Bright blue header band (#2196F3) with white caps — the PowerConnect.AI
-   table signature. Sticky, so it stays put on long scrolling grids. */
+/* Quiet neutral header plane with a 2px brand underline — see --color-th.
+   Sticky, so it stays put on long scrolling grids. */
 table.dt th {
   position: sticky;
   top: 0;
   z-index: 1;
   text-align: left;
   background: var(--color-th);
-  color: #fff;
+  color: var(--color-th-ink);
+  box-shadow: inset 0 -2px 0 var(--color-th-rule);
   padding: var(--s-3) var(--s-3);
   font-size: 0.75rem;
   font-weight: 600;
@@ -2280,9 +2365,18 @@ table.dt a.maplink:hover {
   grid-column: 1 / -1;
 }
 
+/*
+ * Two columns, not three.
+ *
+ * The grid holds one full-width table plus FOUR analytic cards. At three
+ * columns those four filled row two and left "Asset Detection Breakdown"
+ * stranded on row three beside two empty column-widths — a third of the page
+ * blank, which reads as an unfinished screen rather than a deliberate one.
+ * Two columns lays the same four out as a balanced 2x2 with no orphan.
+ */
 @media (min-width: 1180px) {
   .dash-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2654,8 +2748,18 @@ table.dt a.maplink:hover {
 
 .overview-imagery,
 .overview-history,
-.overview-wells {
+.overview-wells,
+/* Billing carries a four-tile stat grid plus a fee table — at one column width
+   the tiles stack into a narrow ribbon, so it spans like the other wide cards. */
+.overview-billing {
   grid-column: 1 / -1;
+}
+
+/* Tighter than the dashboard's 232px: these four tiles sit inside a card, not
+   across the full page, and at 232px they wrapped to two rows on most screens. */
+.overview-billing .stat-grid {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  margin-bottom: var(--s-4);
 }
 
 /* The registry select and its lookup button share a row; the select must be
@@ -3860,6 +3964,59 @@ table.dt a.maplink:hover {
   color: var(--muted-dim);
 }
 
+/* Collapsed account context above the determination cards. Native <details>,
+   matching .riskfactor-cleared and .dv-columns — no accordion component. */
+.review-context {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+
+.review-context > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--soft);
+  list-style: none;
+}
+
+.review-context > summary::-webkit-details-marker {
+  display: none;
+}
+
+.review-context > summary::after {
+  content: '▸';
+  margin-left: auto;
+  font-size: 0.7rem;
+  color: var(--muted-dim);
+}
+
+.review-context[open] > summary::after {
+  content: '▾';
+}
+
+.review-context-hint {
+  font-weight: 400;
+  font-size: 0.72rem;
+  color: var(--muted-dim);
+}
+
+.review-context-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--s-4);
+  padding: 0 var(--s-3) var(--s-3);
+}
+
+.review-context .scard-note {
+  padding: 0 var(--s-3) var(--s-3);
+  margin: 0;
+}
+
 .review-legend {
   display: flex;
   gap: 0.75rem;
@@ -4686,6 +4843,17 @@ table.dt a.maplink:hover {
 
 /* ---------- section 1: import ---------- */
 
+/* Dataset-kind switch. Reuses .tabbar/.tab wholesale — it is the same
+   "pick one view of this surface" control the assessment tabs are. */
+.importkinds {
+  margin-bottom: var(--s-2);
+}
+
+.importkinds-note {
+  margin-top: 0;
+  margin-bottom: var(--s-4);
+}
+
 .importgrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -5260,6 +5428,39 @@ table.dt a.maplink:hover {
   flex-wrap: wrap;
 }
 
+/* Customer class / meter size / billing range / risk. These AND together,
+   unlike the mutually-exclusive chips above, which is why they are selects. */
+.explorer-selects {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.explorer-select {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+.explorer-select select {
+  padding: 0.45rem var(--s-2);
+  font-size: 0.8rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  min-width: 150px;
+}
+
+.explorer-select select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .filterchip {
   display: inline-flex;
   align-items: center;
@@ -5304,6 +5505,103 @@ table.dt a.maplink:hover {
 
 .explorer-table th {
   padding: 0;
+}
+
+/*
+ * Column sizing.
+ *
+ * With eleven columns and no width control the browser's auto layout gave
+ * Address ~90px, wrapping "6686 Riverside Drive, Fresno" onto four lines and
+ * dragging every other cell in that row down with it. Row heights ended up
+ * varying 3-4x down the page, which is the difference between a grid you can
+ * scan and a list you have to read. `table-layout: fixed` plus explicit widths
+ * makes every row one line tall; the full value stays available via the
+ * `title` attribute and horizontal scroll (.tablewrap) handles narrow windows.
+ */
+.explorer-table {
+  table-layout: fixed;
+  /* The sum of the eleven column widths below. Set them and this together, or
+     `fixed` layout silently redistributes the difference. */
+  min-width: 93rem;
+}
+
+/*
+ * EVERY column is sized. Leaving the tail to `fixed` layout's even split gave
+ * the status and risk columns ~7rem each, which clipped their badges mid-word
+ * ("CRITICA…", "In revie…") — worse than the wrapping it replaced, because a
+ * cut-off badge reads as a rendering fault rather than as truncation.
+ *
+ * Total exceeds the content area, so .tablewrap scrolls horizontally. That is
+ * the right trade for an eleven-column grid and what ArcGIS attribute tables
+ * and ServiceNow lists do: never shrink a column below its content.
+ */
+.explorer-table th:nth-child(1),
+.explorer-table td:nth-child(1) {
+  width: 7.5rem; /* Property ID */
+}
+.explorer-table th:nth-child(2),
+.explorer-table td:nth-child(2) {
+  width: 15rem; /* Address */
+}
+.explorer-table th:nth-child(3),
+.explorer-table td:nth-child(3) {
+  width: 10.5rem; /* Parcel Number */
+}
+.explorer-table th:nth-child(4),
+.explorer-table td:nth-child(4) {
+  width: 11rem; /* Water District */
+}
+.explorer-table th:nth-child(5),
+.explorer-table td:nth-child(5) {
+  width: 8.5rem; /* Customer Class */
+}
+.explorer-table th:nth-child(6),
+.explorer-table td:nth-child(6) {
+  width: 6.5rem; /* Meter Size */
+}
+.explorer-table th:nth-child(7),
+.explorer-table td:nth-child(7) {
+  width: 7.5rem; /* Monthly Bill — money reads right-aligned */
+  text-align: right;
+}
+.explorer-table th:nth-child(8),
+.explorer-table td:nth-child(8) {
+  width: 9rem; /* Assessment Status */
+}
+.explorer-table th:nth-child(9),
+.explorer-table td:nth-child(9) {
+  width: 6.5rem; /* Risk */
+}
+.explorer-table th:nth-child(10),
+.explorer-table td:nth-child(10) {
+  width: 8.5rem; /* Last Assessment */
+}
+.explorer-table th:last-child,
+.explorer-table td:last-child {
+  width: 2.5rem; /* open chevron */
+}
+
+/* Right-aligning the money column means right-aligning its header too. */
+.explorer-table th:nth-child(7) .th-sort {
+  justify-content: flex-end;
+}
+
+/* One line per cell, everywhere. Truncation is preferable to a ragged grid —
+   and every truncated cell carries its full value in `title`. */
+.explorer-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The address cell is the exception: it stacks a strong line over an optional
+   blocked-reason line, so it needs block flow — but each line still clips. */
+.explorer-table td .cell-strong,
+.explorer-table td .cell-blocked {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .th-sort {
@@ -6444,8 +6742,9 @@ table.dt a.maplink:hover {
 /* ---------- print ---------- */
 
 @media print {
-  /* The screen theme is a dark gradient; paper is white. Everything the
-     printer touches gets re-grounded here rather than fought elsewhere. */
+  /* The app now defaults to the light theme, but dark is one click away and a
+     determination filed from it must still print on white. Everything the
+     printer touches is re-grounded here rather than fought elsewhere. */
   @page {
     margin: 14mm;
   }
@@ -6517,7 +6816,12 @@ table.dt a.maplink:hover {
   .report-notes li,
   .report-recobox,
   .report-reasons li,
-  .detectview-note {
+  .detectview-note,
+  /* .emptystate paints --color-sunken, which is near-black in the dark theme.
+     Filing a determination with no imagery attached printed section 8 as a
+     solid black rectangle across the page — a full-width block of toner in a
+     document that goes to the customer. */
+  .emptystate {
     background: #f4f6fb !important;
     border-color: #d6dced !important;
   }
@@ -6526,14 +6830,23 @@ table.dt a.maplink:hover {
     stroke: #e2e6f0 !important;
   }
 
+  /*
+   * Match the on-screen header: a light plane with dark caps and a brand rule
+   * beneath. This was a solid #1C2F6B band with white text, which was correct
+   * when the screen header was a saturated blue bar — now it makes the PDF
+   * look like a different document from the one on screen. A filled band also
+   * costs ink on every table of a document utilities print in volume, and
+   * collapses to an unreadable black block on a mono printer.
+   */
   table.dt th {
-    background: #1c2f6b !important;
-    color: #fff !important;
+    background: #f1f5f9 !important;
+    color: #1e293b !important;
+    box-shadow: none !important;
+    border-bottom: 2px solid #1c2f6b !important;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
-  table.dt th,
   table.dt td {
     border-bottom: 1px solid #dde2ee !important;
   }

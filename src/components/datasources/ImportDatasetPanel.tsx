@@ -1,21 +1,47 @@
 import { useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import {
+  Building2,
   Check,
   Database,
   FileSpreadsheet,
   Globe,
   Link2,
   Loader2,
+  Receipt,
   Upload,
 } from 'lucide-react';
 import { SectionCard } from '../ui/SectionCard';
-import { SAMPLE_DATASETS, URL_EXAMPLES, simulatedRecordsFor } from '../../data/demoDatasets';
+import {
+  BILLING_URL_EXAMPLES,
+  URL_EXAMPLES,
+  samplesForKind,
+  simulatedRecordsFor,
+} from '../../data/demoDatasets';
 import { buildDataset, formatBytes, parseDelimited, parseJsonRows } from '../../utils/datasetImport';
-import type { Dataset } from '../../types/dataSource';
+import type { Dataset, DatasetKind } from '../../types/dataSource';
 import { CURRENT_INSPECTOR } from '../../data/demoData';
 
 const STAGES = ['Reading source', 'Parsing rows', 'Mapping columns', 'Validating'] as const;
+
+/**
+ * The two kinds of extract a utility onboards. This is a filter on top of the
+ * three import methods, not a fourth method: upload, URL and sample all work
+ * for both, and both go through the same parse → map → validate pipeline. The
+ * kind only decides which columns are expected and which checks run.
+ */
+const KINDS: { id: DatasetKind; label: string; blurb: string }[] = [
+  {
+    id: 'property',
+    label: 'Property Dataset',
+    blurb: 'Parcel records — address, coordinates, parcel identifiers',
+  },
+  {
+    id: 'billing',
+    label: 'Customer & Billing Dataset',
+    blurb: 'Customer, meter and charge columns from the billing / CIS system',
+  },
+];
 
 interface ImportDatasetPanelProps {
   onImported: (dataset: Dataset) => void;
@@ -26,9 +52,21 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
   const [stage, setStage] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState('');
-  const [sampleKey, setSampleKey] = useState(SAMPLE_DATASETS[0].key);
+  const [kind, setKind] = useState<DatasetKind>('property');
+  const [sampleKey, setSampleKey] = useState(samplesForKind('property')[0].key);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const samples = samplesForKind(kind);
+  const urlExamples = kind === 'billing' ? BILLING_URL_EXAMPLES : URL_EXAMPLES;
+
+  /** Switching kind re-points the sample radio at that kind's first sample. */
+  const chooseKind = (next: DatasetKind) => {
+    if (next === kind) return;
+    setKind(next);
+    setError(null);
+    setSampleKey(samplesForKind(next)[0]?.key ?? '');
+  };
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -78,7 +116,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
         if (records.length === 0) {
           throw new Error(`${file.name} contained no data rows beneath its header.`);
         }
-        const sample = simulatedRecordsFor(file.name);
+        const sample = simulatedRecordsFor(file.name, kind);
         return buildDataset({
           name: file.name.replace(/\.[^.]+$/, ''),
           method: 'file',
@@ -88,13 +126,14 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
           wellProviderKey: sample.wellProviderKey,
           importedBy: CURRENT_INSPECTOR.name,
           parsed: true,
+          kind,
         });
       }
 
       if (ext === 'xlsx' || ext === 'xls') {
         // No XLSX parser is bundled, so the rows come from a stand-in. Flagged
         // via `parsed: false` and labelled in the validation panel.
-        const sample = simulatedRecordsFor(file.name);
+        const sample = simulatedRecordsFor(file.name, kind);
         return buildDataset({
           name: file.name.replace(/\.[^.]+$/, ''),
           method: 'file',
@@ -104,6 +143,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
           wellProviderKey: sample.wellProviderKey,
           importedBy: CURRENT_INSPECTOR.name,
           parsed: false,
+          kind,
         });
       }
 
@@ -148,7 +188,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
       return;
     }
     void withStages(`Fetching ${trimmed}`, async () => {
-      const sample = simulatedRecordsFor(trimmed);
+      const sample = simulatedRecordsFor(trimmed, kind);
       const fileName = trimmed.split('/').pop()?.split('?')[0] || 'remote-dataset';
       return buildDataset({
         // The name carries the simulation forward, so it stays visible in the
@@ -161,13 +201,14 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
         wellProviderKey: sample.wellProviderKey,
         importedBy: CURRENT_INSPECTOR.name,
         parsed: false,
+        kind,
       });
     });
   };
 
   // ---- public sample -----------------------------------------------------
   const handleSample = () => {
-    const sample = SAMPLE_DATASETS.find((s) => s.key === sampleKey);
+    const sample = samples.find((s) => s.key === sampleKey);
     if (!sample) return;
     void withStages(`Loading ${sample.label}`, async () =>
       buildDataset({
@@ -179,6 +220,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
         wellProviderKey: sample.wellProviderKey,
         importedBy: CURRENT_INSPECTOR.name,
         parsed: true,
+        kind: sample.kind,
       })
     );
   };
@@ -186,9 +228,31 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
   return (
     <SectionCard
       title="Import Dataset"
-      subtitle="Bring property records into the platform before any assessment runs"
+      subtitle="Bring property, customer and billing records into the platform before any assessment runs"
       icon={<Database size={16} />}
     >
+      <div className="tabbar importkinds" role="tablist" aria-label="Dataset type">
+        {KINDS.map((k) => (
+          <button
+            key={k.id}
+            type="button"
+            role="tab"
+            aria-selected={kind === k.id}
+            className={clsx('tab', kind === k.id && 'is-active')}
+            onClick={() => chooseKind(k.id)}
+            disabled={Boolean(busy)}
+            title={k.blurb}
+          >
+            {k.id === 'billing' ? <Receipt size={14} /> : <Building2 size={14} />}
+            {k.label}
+          </button>
+        ))}
+      </div>
+      <p className="scard-note importkinds-note">
+        {KINDS.find((k) => k.id === kind)?.blurb}. All three import methods below accept either kind —
+        the choice sets which columns are expected and which validation checks run.
+      </p>
+
       {busy && (
         <div className="importprogress" role="status" aria-live="polite">
           <Loader2 size={16} className="spin" />
@@ -302,13 +366,13 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleUrl()}
-              placeholder="https://city.gov/properties.csv"
+              placeholder={kind === 'billing' ? 'https://city.gov/customer-data.csv' : 'https://city.gov/properties.csv'}
               className="input-focus"
             />
           </label>
 
           <ul className="urlexamples">
-            {URL_EXAMPLES.map((example) => (
+            {urlExamples.map((example) => (
               <li key={example}>
                 <button type="button" onClick={() => setUrl(example)} title="Use this example">
                   <Globe size={11} />
@@ -337,12 +401,16 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
             </span>
             <div>
               <h3>Public Datasets</h3>
-              <p>Curated samples covering the connected registries</p>
+              <p>
+                {kind === 'billing'
+                  ? 'Curated customer & billing extracts for the connected service areas'
+                  : 'Curated samples covering the connected registries'}
+              </p>
             </div>
           </div>
 
           <ul className="samplelist">
-            {SAMPLE_DATASETS.map((s) => (
+            {samples.map((s) => (
               <li key={s.key}>
                 <label className={clsx('sampleopt', sampleKey === s.key && 'is-active')}>
                   <input

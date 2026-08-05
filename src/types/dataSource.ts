@@ -1,4 +1,11 @@
-import type { AssessmentStatus, PropertyRecord, RiskTier } from './platform';
+import type {
+  AssessmentStatus,
+  BilledFee,
+  CustomerClass,
+  PropertyRecord,
+  RiskTier,
+  ServiceStatus,
+} from './platform';
 import { emptyCisRecord, emptyConsumption } from './platform';
 
 /**
@@ -12,6 +19,23 @@ import { emptyCisRecord, emptyConsumption } from './platform';
  */
 
 export type ImportMethod = 'file' | 'url' | 'sample';
+
+/**
+ * What an imported file describes. A property extract is the parcel inventory
+ * the assessment workflow has always run on; a billing extract is the same
+ * service area seen from the utility's billing/CIS system, carrying the
+ * customer, meter and charge columns.
+ *
+ * Kind changes which fields are required and which checks run — it does not
+ * create a separate pipeline. Both kinds go through the same parse, map,
+ * validate and promote path.
+ */
+export type DatasetKind = 'property' | 'billing';
+
+export const DATASET_KIND_LABEL: Record<DatasetKind, string> = {
+  property: 'Property Dataset',
+  billing: 'Customer & Billing Dataset',
+};
 
 export const IMPORT_METHOD_LABEL: Record<ImportMethod, string> = {
   file: 'File upload',
@@ -67,12 +91,30 @@ export interface DatasetRow {
    * way round, which is worth naming because the fix is one column rename.
    */
   coordIssue: 'out_of_range' | 'swapped' | null;
+
+  // Customer & billing columns. Present on every row regardless of kind — a
+  // property extract simply leaves them empty, which is what the UI renders as
+  // "not supplied". Money fields are `null` when absent and are never coerced
+  // to 0; see BillingRecord.
+  customerName: string;
+  customerClass: CustomerClass;
+  meterSize: string | null;
+  serviceStatus: ServiceStatus;
+  connectionType: string | null;
+  serviceStartDate: string | null;
+  monthlyServiceCharge: number | null;
+  additionalFees: BilledFee[];
+  totalMonthly: number | null;
+  totalAnnual: number | null;
+  lastBillDate: string | null;
+  billingPeriod: string | null;
 }
 
 export interface Dataset {
   id: string;
   name: string;
   method: ImportMethod;
+  kind: DatasetKind;
   /** Filename, URL or sample identifier — whatever the rows came from. */
   sourceLabel: string;
   rows: number;
@@ -102,9 +144,35 @@ export const CANONICAL_FIELDS = [
   'waterDistrict',
   'customerId',
   'wellIdentifier',
+  // Customer & billing columns. Listed after the originals so anything
+  // iterating CANONICAL_FIELDS keeps its existing order for the first eight.
+  'customerName',
+  'customerClass',
+  'meterSize',
+  'serviceStatus',
+  'connectionType',
+  'serviceStartDate',
+  'monthlyServiceCharge',
+  'totalMonthly',
+  'totalAnnual',
+  'lastBillDate',
+  'billingPeriod',
+  'additionalFees',
 ] as const;
 
 export type CanonicalField = (typeof CANONICAL_FIELDS)[number];
+
+/** The subset a billing extract is expected to carry, in reporting order. */
+export const BILLING_FIELDS: CanonicalField[] = [
+  'customerName',
+  'customerId',
+  'meterSize',
+  'customerClass',
+  'monthlyServiceCharge',
+  'totalMonthly',
+  'totalAnnual',
+  'additionalFees',
+];
 
 export const FIELD_LABEL: Record<CanonicalField, string> = {
   propertyId: 'Property ID',
@@ -113,12 +181,34 @@ export const FIELD_LABEL: Record<CanonicalField, string> = {
   latitude: 'Latitude',
   longitude: 'Longitude',
   waterDistrict: 'Water District',
-  customerId: 'Customer ID',
+  customerId: 'Account Number',
   wellIdentifier: 'Well Identifier',
+  customerName: 'Customer Name',
+  customerClass: 'Customer Class',
+  meterSize: 'Meter Size',
+  serviceStatus: 'Service Status',
+  connectionType: 'Connection Type',
+  serviceStartDate: 'Service Start Date',
+  monthlyServiceCharge: 'Monthly Service Charge',
+  totalMonthly: 'Total Monthly Charges',
+  totalAnnual: 'Total Annual Charges',
+  lastBillDate: 'Last Bill Date',
+  billingPeriod: 'Billing Period',
+  additionalFees: 'Fee Types & Amounts',
 };
 
-/** Fields an assessment genuinely cannot proceed without. */
+/**
+ * Fields an import genuinely cannot proceed without.
+ *
+ * A property extract still needs a geocoded address — the assessment workflow
+ * is built around a parcel on a map. A billing extract additionally needs an
+ * account number, because a charge with nothing to attach it to is unusable.
+ */
 export const REQUIRED_FIELDS: CanonicalField[] = ['address', 'latitude', 'longitude'];
+
+export function requiredFieldsFor(kind: DatasetKind): CanonicalField[] {
+  return kind === 'billing' ? [...REQUIRED_FIELDS, 'customerId'] : REQUIRED_FIELDS;
+}
 
 export type ColumnMapping = Record<CanonicalField, string | null>;
 
@@ -150,12 +240,32 @@ export function toPropertyRecord(row: DatasetRow, dataset: Dataset): PropertyRec
     wellProviderKey: dataset.wellProviderKey,
     saved: false,
     imagery: { satellite: true, streetView: true, driveBy: 0 },
-    // An imported parcel carries no CIS or billing linkage until the account is
-    // matched. The UI reports that honestly rather than inventing a record.
+    // An imported parcel carries no CIS linkage until the account is matched.
+    // The UI reports that honestly rather than inventing a record.
     cis: {
       ...emptyCisRecord(),
       wellPermitOnFile: Boolean(row.wellIdentifier),
     },
     consumption: emptyConsumption(),
+    // Customer and billing come straight from the row. A property extract
+    // leaves them empty, which every consumer renders as "not supplied" —
+    // deliberately not as a zero charge.
+    customer: {
+      customerName: row.customerName,
+      accountNumber: row.customerId,
+      customerClass: row.customerClass,
+      meterSize: row.meterSize,
+      serviceStatus: row.serviceStatus,
+      connectionType: row.connectionType,
+      serviceStartDate: row.serviceStartDate,
+    },
+    billing: {
+      monthlyServiceCharge: row.monthlyServiceCharge,
+      additionalFees: row.additionalFees,
+      totalMonthly: row.totalMonthly,
+      totalAnnual: row.totalAnnual,
+      lastBillDate: row.lastBillDate,
+      billingPeriod: row.billingPeriod,
+    },
   };
 }

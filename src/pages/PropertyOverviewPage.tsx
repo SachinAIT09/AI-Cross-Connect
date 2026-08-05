@@ -12,8 +12,10 @@ import {
   Loader2,
   MapPin,
   Play,
+  Receipt,
   Satellite,
   ShieldAlert,
+  UserRound,
   Waves,
 } from 'lucide-react';
 import { clsx } from 'clsx';
@@ -25,7 +27,9 @@ import { AssessmentHistoryPanel } from '../components/AssessmentHistoryPanel';
 import { WellMatchPanel } from '../components/WellMatchPanel';
 import { Notice } from '../components/Notice';
 import { ConsumptionPanel } from '../components/ConsumptionPanel';
+import { BillingSummary, CustomerDetailsList } from '../components/CustomerBillingPanel';
 import { isTestOverdue } from '../utils/reconcile';
+import { serviceStatusTone } from '../utils/billing';
 import type { PropertyAssessment, PropertyImage } from '../types/assessment';
 import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { WellDatasetProvider } from '../services/wellDataset';
@@ -279,6 +283,30 @@ export const PropertyOverviewPage = ({
               </div>
             </dl>
           </div>
+        </SectionCard>
+
+        {/* -------------------- Customer & service -------------------- */}
+        <SectionCard
+          title="Customer & Service Information"
+          subtitle="Account and service connection details from the utility billing system"
+          icon={<UserRound size={16} />}
+          actions={
+            <StatusBadge tone={serviceStatusTone(property.customer.serviceStatus)}>
+              {property.customer.serviceStatus}
+            </StatusBadge>
+          }
+        >
+          <CustomerDetailsList customer={property.customer} />
+        </SectionCard>
+
+        {/* ------------------------- Billing ------------------------- */}
+        <SectionCard
+          title="Billing Summary"
+          subtitle="Charges as billed by the utility — business context for the assessment, not an input to it"
+          icon={<Receipt size={16} />}
+          className="overview-billing"
+        >
+          <BillingSummary billing={property.billing} />
         </SectionCard>
 
         {/* ------------------------ Location ------------------------ */}

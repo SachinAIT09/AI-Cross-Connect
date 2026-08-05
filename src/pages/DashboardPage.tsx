@@ -4,9 +4,13 @@ import {
   CalendarCheck,
   ClipboardList,
   Database,
+  Factory,
+  Home,
   Plus,
+  Receipt,
   ShieldAlert,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/ui/SectionCard';
@@ -15,6 +19,7 @@ import { Sparkline } from '../components/ui/Sparkline';
 import { AssessmentStatusBadge, RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
 import { BarRow } from '../components/BarRow';
 import {
+  CLASS_DISTRIBUTION,
   DASHBOARD_STATS,
   DETECTION_BREAKDOWN,
   RECENT_ASSESSMENTS,
@@ -23,6 +28,7 @@ import {
   THROUGHPUT_TREND,
 } from '../data/demoData';
 import type { RiskTier } from '../types/platform';
+import { formatMoney } from '../utils/billing';
 
 const TIER_COLOR: Record<RiskTier, string> = {
   LOW: 'var(--green)',
@@ -46,6 +52,7 @@ export const DashboardPage = ({
 }: DashboardPageProps) => {
   const totalRisk = RISK_DISTRIBUTION.reduce((n, r) => n + r.count, 0);
   const registriesOnline = REGISTRY_STATUS.filter((r) => r.online).length;
+  const totalClassAssessments = CLASS_DISTRIBUTION.reduce((n, c) => n + c.count, 0);
 
   return (
     <>
@@ -115,6 +122,51 @@ export const DashboardPage = ({
           icon={<CalendarCheck size={16} />}
           help="Determinations filed in the current reporting period."
           chart={<Sparkline values={THROUGHPUT_TREND} label="Weekly throughput" />}
+        />
+      </div>
+
+      {/*
+        Customer base, from the utility billing extract. A second row rather
+        than an eight-wide grid: the row above is the programme's operational
+        health, this one is who the programme serves, and merging them would
+        bury both. Neutral tone throughout — none of these are alarm metrics.
+      */}
+      <div className="stat-grid">
+        <StatCard
+          label="Total Active Customers"
+          value={DASHBOARD_STATS.activeCustomers.toLocaleString()}
+          delta={DASHBOARD_STATS.activeCustomersDelta}
+          deltaTone="up"
+          icon={<Users size={16} />}
+          help="Active service connections in the billing system. Demonstration figure."
+        />
+        <StatCard
+          label="Residential"
+          value={DASHBOARD_STATS.customersResidential.toLocaleString()}
+          delta={`${Math.round(
+            (DASHBOARD_STATS.customersResidential / DASHBOARD_STATS.activeCustomers) * 100
+          )}% of connections`}
+          deltaTone="flat"
+          icon={<Home size={16} />}
+          help="Connections billed on a residential rate class — the programme's primary population."
+        />
+        <StatCard
+          label="Commercial & Industrial"
+          value={(
+            DASHBOARD_STATS.customersCommercial + DASHBOARD_STATS.customersIndustrial
+          ).toLocaleString()}
+          delta={`${DASHBOARD_STATS.customersCommercial.toLocaleString()} commercial · ${DASHBOARD_STATS.customersIndustrial} industrial`}
+          deltaTone="flat"
+          icon={<Factory size={16} />}
+          help="Non-residential connections. Shown together because the industrial count is small enough that its own tile would read as noise."
+        />
+        <StatCard
+          label="Average Monthly Billing"
+          value={formatMoney(DASHBOARD_STATS.avgMonthlyBilling)}
+          delta={DASHBOARD_STATS.avgMonthlyBillingDelta}
+          deltaTone="up"
+          icon={<Receipt size={16} />}
+          help="Mean total monthly bill across active connections, as billed by the utility."
         />
       </div>
 
@@ -202,6 +254,31 @@ export const DashboardPage = ({
           <p className="scard-note">
             {(((RISK_DISTRIBUTION[2].count + RISK_DISTRIBUTION[3].count) / totalRisk) * 100).toFixed(1)}%
             of the assessed portfolio carries a high or critical hazard indicator.
+          </p>
+        </SectionCard>
+
+        {/* -------------------- Class distribution -------------------- */}
+        <SectionCard
+          title="Assessments by Customer Class"
+          subtitle={`${totalClassAssessments.toLocaleString()} assessments with a billing class on file`}
+          icon={<Users size={16} />}
+        >
+          <div className="bars">
+            {CLASS_DISTRIBUTION.map((c) => (
+              <BarRow
+                key={c.label}
+                label={c.label}
+                percent={(c.count / totalClassAssessments) * 100}
+                value={c.count.toLocaleString()}
+                narrow
+              />
+            ))}
+          </div>
+          <p className="scard-note">
+            Shares are of assessments, not of the customer base — the programme is residential-first
+            by design, so residential runs ahead of its {Math.round(
+              (DASHBOARD_STATS.customersResidential / DASHBOARD_STATS.activeCustomers) * 100
+            )}% share of connections.
           </p>
         </SectionCard>
 

@@ -2,13 +2,21 @@ import type {
   CanonicalField,
   ColumnMapping,
   Dataset,
+  DatasetKind,
   DatasetRow,
   DatasetStatus,
   ImportMethod,
   ValidationCheck,
 } from '../types/dataSource';
-import { FIELD_LABEL, REQUIRED_FIELDS } from '../types/dataSource';
-import type { AssessmentStatus, RiskTier } from '../types/platform';
+import { BILLING_FIELDS, FIELD_LABEL, requiredFieldsFor } from '../types/dataSource';
+import type {
+  AssessmentStatus,
+  BilledFee,
+  CustomerClass,
+  RiskTier,
+  ServiceStatus,
+} from '../types/platform';
+import { classifyCustomer, feesTotal } from './billing';
 
 /**
  * Dataset import + validation.
@@ -191,6 +199,22 @@ const ALIASES_RAW: Record<CanonicalField, string[]> = {
   waterDistrict: ['waterdistrict', 'water_district', 'waterutility', 'district', 'utility', 'purveyor'],
   customerId: ['customerid', 'customer_id', 'serviceaccount', 'accountnumber', 'customer', 'account', 'acct'],
   wellIdentifier: ['wellidentifier', 'wellid', 'well_id', 'welltag', 'well_tag_number', 'wellnumber', 'wcr', 'well'],
+  customerName: ['customername', 'customer_name', 'accountname', 'ratepayer', 'billingname', 'name'],
+  customerClass: ['customerclass', 'customer_class', 'rateclass', 'ratecode', 'usertype', 'category', 'class'],
+  // `size` is last: a property extract's lot-size column would otherwise bind
+  // here and every parcel would report a meter size in acres.
+  meterSize: ['metersize', 'meter_size', 'meterdiameter', 'meter_diameter', 'tapsize', 'size'],
+  serviceStatus: ['servicestatus', 'service_status', 'accountstatus', 'connectionstatus', 'active'],
+  connectionType: ['connectiontype', 'connection_type', 'servicetype', 'service_type', 'connection'],
+  serviceStartDate: ['servicestartdate', 'servicestart', 'connectiondate', 'startdate', 'servicesince'],
+  monthlyServiceCharge: [
+    'monthlyservicecharge', 'servicecharge', 'basecharge', 'basefee', 'fixedcharge', 'baserate',
+  ],
+  totalMonthly: ['totalmonthly', 'monthlytotal', 'totalbilledmonthly', 'monthlybill', 'monthlybilling'],
+  totalAnnual: ['totalannual', 'annualtotal', 'annualbilling', 'totalbilledannual', 'annualbill'],
+  lastBillDate: ['lastbilldate', 'lastbilled', 'billdate', 'lastinvoicedate'],
+  billingPeriod: ['billingperiod', 'fiscalyear', 'billingyear', 'period'],
+  additionalFees: ['additionalfees', 'otherfees', 'extrafees', 'surcharges', 'feelines', 'fees'],
 };
 
 const ALIASES = Object.fromEntries(
@@ -223,6 +247,101 @@ const num = (v: string | undefined): number | null => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
+
+/**
+ * Money as billing systems actually export it: `$1,234.56`, `1 234,00`-free
+ * plain decimals, and accounting-style parenthesised negatives `(12.50)`.
+ *
+ * Returns null — never 0 — for anything blank or unparseable. A connection with
+ * no charge on file and a connection charged nothing are different facts, and
+ * collapsing the first into the second would put a confident $0.00 in front of
+ * an inspector.
+ */
+const money = (v: string | undefined): number | null => {
+  if (v === undefined) return null;
+  const raw = v.trim();
+  if (raw === '') return null;
+  const negative = /^\(.*\)$/.test(raw);
+  const cleaned = raw.replace(/[()$\s]/g, '').replace(/,/g, '');
+  if (cleaned === '') return null;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return null;
+  return negative ? -n : n;
+};
+
+/** Fee lines cap — a row claiming more than this is malformed, not generous. */
+const MAX_FEE_COLUMNS = 10;
+
+/**
+ * Additional fees arrive in one of two shapes, and utilities use both:
+ *
+ *   1. packed into a single cell — `Backflow Test:12.50; Irrigation Fee:5.00`
+ *   2. as numbered column pairs — `fee_1_type` / `fee_1_amount`, …
+ *
+ * Anything that will not parse is kept with its raw text as the fee type and a
+ * zero amount rather than being dropped. A silently missing line item on a
+ * billing export is the worst failure this importer could produce — a visibly
+ * odd one gets questioned.
+ */
+function readFees(packed: string, lowered: Record<string, string>): BilledFee[] {
+  const fees: BilledFee[] = [];
+
+  const packedText = packed.trim();
+  if (packedText) {
+    packedText
+      .split(/[;|]/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .forEach((part) => {
+        const split = part.match(/^(.*?)\s*[:=]\s*(.*)$/);
+        if (!split) {
+          fees.push({ feeType: part, amount: 0 });
+          return;
+        }
+        fees.push({ feeType: split[1].trim() || part, amount: money(split[2]) ?? 0 });
+      });
+  }
+
+  for (let n = 1; n <= MAX_FEE_COLUMNS; n += 1) {
+    const type = lowered[`fee${n}type`] ?? lowered[`feetype${n}`] ?? '';
+    const amount = lowered[`fee${n}amount`] ?? lowered[`fee${n}amt`] ?? lowered[`feeamount${n}`] ?? '';
+    if (!type.trim() && !amount.trim()) continue;
+    fees.push({ feeType: type.trim() || `Fee ${n}`, amount: money(amount) ?? 0 });
+  }
+
+  return fees;
+}
+
+function readCustomerClass(raw: string, propertyType: string): CustomerClass {
+  const supplied = classifyCustomer(raw);
+  // Only fall back to inferring from the free-text property type when the
+  // source gave us nothing usable — the utility's own rate code always wins.
+  if (supplied !== 'Unclassified') return supplied;
+  return classifyCustomer(propertyType);
+}
+
+const SERVICE_STATUS_ALIASES: Record<string, ServiceStatus> = {
+  active: 'Active',
+  a: 'Active',
+  yes: 'Active',
+  y: 'Active',
+  true: 'Active',
+  open: 'Active',
+  inactive: 'Inactive',
+  no: 'Inactive',
+  n: 'Inactive',
+  false: 'Inactive',
+  closed: 'Inactive',
+  seasonal: 'Seasonal',
+  finalbilled: 'Final billed',
+  final: 'Final billed',
+};
+
+function readServiceStatus(raw: string): ServiceStatus {
+  const key = normalise(raw);
+  if (!key) return 'Active';
+  return SERVICE_STATUS_ALIASES[key] ?? 'Active';
+}
 
 /**
  * A coordinate pair is only usable if it is actually on the globe.
@@ -304,6 +423,18 @@ export function buildRows(
       yearBuilt: num(lowered.yearbuilt),
       city: lowered.city || '',
       blockedReason: null,
+      customerName: get(r, 'customerName'),
+      customerClass: readCustomerClass(get(r, 'customerClass'), lowered.propertytype || ''),
+      meterSize: get(r, 'meterSize').trim() || null,
+      serviceStatus: readServiceStatus(get(r, 'serviceStatus')),
+      connectionType: get(r, 'connectionType').trim() || null,
+      serviceStartDate: get(r, 'serviceStartDate').trim() || null,
+      monthlyServiceCharge: money(get(r, 'monthlyServiceCharge')),
+      additionalFees: readFees(get(r, 'additionalFees'), lowered),
+      totalMonthly: money(get(r, 'totalMonthly')),
+      totalAnnual: money(get(r, 'totalAnnual')),
+      lastBillDate: get(r, 'lastBillDate').trim() || null,
+      billingPeriod: get(r, 'billingPeriod').trim() || null,
     };
   });
 }
@@ -312,17 +443,63 @@ export function buildRows(
 // Validation
 // ---------------------------------------------------------------------------
 
+/**
+ * Which canonical fields a given kind of extract is reported on.
+ *
+ * A property extract is not asked about billing columns — reporting twelve
+ * missing charge fields on a parcel file would bury the coordinate findings
+ * that actually matter, and "missing" would be the wrong word for a column that
+ * was never expected.
+ */
+const PROPERTY_FIELDS: CanonicalField[] = [
+  'propertyId',
+  'address',
+  'parcelNumber',
+  'latitude',
+  'longitude',
+  'waterDistrict',
+  'customerId',
+  'wellIdentifier',
+];
+
+function reportedFieldsFor(kind: DatasetKind): CanonicalField[] {
+  if (kind !== 'billing') return PROPERTY_FIELDS;
+  return [...PROPERTY_FIELDS, ...BILLING_FIELDS.filter((f) => !PROPERTY_FIELDS.includes(f))];
+}
+
 export function validate(
   rows: DatasetRow[],
   mapping: ColumnMapping,
-  headers: string[]
+  headers: string[],
+  kind: DatasetKind = 'property'
 ): { checks: ValidationCheck[]; status: DatasetStatus; rows: DatasetRow[] } {
   const checks: ValidationCheck[] = [];
+  const requiredFields = requiredFieldsFor(kind);
+
+  /*
+   * Fee lines have two valid shapes and only one of them is a mapped column:
+   * a packed `additionalFees` cell, or numbered `fee_1_type`/`fee_1_amount`
+   * pairs that buildRows reads directly off the header map. Without this, a
+   * file using the numbered form was told its fee columns were "missing" while
+   * its fees were sitting parsed in the rows — the single most confusing thing
+   * this panel could say about a billing extract.
+   */
+  const feeRows = rows.filter((r) => r.additionalFees.length > 0).length;
 
   // --- column presence ----------------------------------------------------
-  (Object.keys(FIELD_LABEL) as CanonicalField[]).forEach((field) => {
+  reportedFieldsFor(kind).forEach((field) => {
     const column = mapping[field];
-    const required = REQUIRED_FIELDS.includes(field);
+    const required = requiredFields.includes(field);
+    if (field === 'additionalFees' && !column && feeRows > 0) {
+      checks.push({
+        id: `col-${field}`,
+        label: FIELD_LABEL[field],
+        level: 'pass',
+        detail: `Read from numbered fee columns on ${feeRows} row(s).`,
+        count: feeRows,
+      });
+      return;
+    }
     if (column) {
       checks.push({
         id: `col-${field}`,
@@ -439,6 +616,92 @@ export function validate(
     });
   }
 
+  // --- customer & billing -------------------------------------------------
+  /*
+   * Billing checks warn, never fail. A charge that does not add up is a
+   * question for the utility, not grounds for refusing their extract — and the
+   * assessment workflow does not depend on any of these values. What matters is
+   * that a mis-mapped column is loud: the consistency check below is the one
+   * most likely to catch `ServiceCharge` bound to the wrong header.
+   */
+  if (kind === 'billing' && rows.length > 0) {
+    const unbilled = rows.filter((r) => r.totalMonthly === null);
+    if (unbilled.length > 0) {
+      checks.push({
+        id: 'billing-blank',
+        label: `No billing on file (${unbilled.length})`,
+        level: 'warn',
+        detail:
+          'These connections carry no monthly total. They will show as “not supplied” rather than as a zero charge.',
+        count: unbilled.length,
+      });
+    }
+
+    const inconsistent = rows.filter((r) => {
+      if (r.totalMonthly === null || r.monthlyServiceCharge === null) return false;
+      return Math.abs(r.monthlyServiceCharge + feesTotal(r.additionalFees) - r.totalMonthly) > 0.01;
+    });
+    if (inconsistent.length > 0) {
+      checks.push({
+        id: 'billing-consistency',
+        label: `Monthly total disagrees with charges (${inconsistent.length})`,
+        level: 'warn',
+        detail:
+          'Service charge plus fee lines does not equal the stated monthly total. Usually a mis-mapped charge column; the values are imported unchanged either way.',
+        count: inconsistent.length,
+      });
+    }
+
+    const annualDrift = rows.filter((r) => {
+      if (r.totalAnnual === null || r.totalMonthly === null || r.totalMonthly === 0) return false;
+      return Math.abs(r.totalAnnual - r.totalMonthly * 12) > Math.abs(r.totalMonthly * 12) * 0.05;
+    });
+    if (annualDrift.length > 0) {
+      checks.push({
+        id: 'billing-annual',
+        label: `Annual total off the monthly run rate (${annualDrift.length})`,
+        level: 'warn',
+        detail:
+          'The annual figure is more than 5% away from twelve monthly bills. Expected for mid-year connections and rate changes — flagged, never corrected.',
+        count: annualDrift.length,
+      });
+    }
+
+    const noMeterSize = rows.filter((r) => !r.meterSize);
+    if (noMeterSize.length > 0) {
+      checks.push({
+        id: 'billing-metersize',
+        label: `Meter size missing (${noMeterSize.length})`,
+        level: 'warn',
+        detail: 'No meter size on these connections — they will be excluded from meter-size filters.',
+        count: noMeterSize.length,
+      });
+    }
+
+    const unclassified = rows.filter((r) => r.customerClass === 'Unclassified');
+    if (unclassified.length > 0) {
+      checks.push({
+        id: 'billing-class',
+        label: `Customer class unresolved (${unclassified.length})`,
+        level: 'warn',
+        detail:
+          'The class column was blank or held a value this app does not recognise, and the property type gave no usable hint.',
+        count: unclassified.length,
+      });
+    }
+
+    const unlinked = rows.filter((r) => !r.customerId.trim());
+    if (unlinked.length > 0) {
+      checks.push({
+        id: 'billing-link',
+        label: `No account number (${unlinked.length})`,
+        level: 'warn',
+        detail: 'Billing rows without an account number cannot be reconciled against the CIS.',
+        count: unlinked.length,
+      });
+    }
+  }
+
   // --- empty file ---------------------------------------------------------
   if (rows.length === 0) {
     checks.push({
@@ -506,17 +769,21 @@ export function buildDataset(input: {
   wellProviderKey: string;
   importedBy: string;
   parsed: boolean;
+  /** Defaults to a property extract, so existing callers are unaffected. */
+  kind?: DatasetKind;
 }): Dataset {
+  const kind = input.kind ?? 'property';
   const headers = input.records.length > 0 ? Object.keys(input.records[0]) : [];
   const mapping = mapColumns(headers);
   const built = buildRows(input.records, mapping);
-  const { checks, status, rows } = validate(built, mapping, headers);
+  const { checks, status, rows } = validate(built, mapping, headers, kind);
 
   datasetCounter += 1;
   return {
     id: `ds-${Date.now()}-${datasetCounter}`,
     name: input.name,
     method: input.method,
+    kind,
     sourceLabel: input.sourceLabel,
     rows: rows.length,
     columns: headers.length,

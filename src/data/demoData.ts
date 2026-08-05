@@ -7,6 +7,7 @@ import type {
   RecentAssessment,
   RiskTier,
 } from '../types/platform';
+import { emptyBilling } from '../types/platform';
 
 /**
  * Demonstration dataset.
@@ -107,6 +108,27 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
       lastSurveyReturned: '2023-05-02',
     },
     consumption: buildConsumption(4.2, 2.6, 11.5),
+    // Billing figures below are as the utility bills them: totalMonthly is the
+    // service charge plus the fee lines, and totalAnnual is that twelve times
+    // over. Nothing in the app derives these — they are demo stand-ins for what
+    // the billing/CIS extract will supply.
+    customer: {
+      customerName: 'M. Delgado',
+      accountNumber: 'ACCT-88240-3',
+      customerClass: 'Residential',
+      meterSize: '5/8"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic',
+      serviceStartDate: '2011-03-15',
+    },
+    billing: {
+      monthlyServiceCharge: 28.4,
+      additionalFees: [{ feeType: 'Storm Water Fee', amount: 6.25 }],
+      totalMonthly: 34.65,
+      totalAnnual: 415.8,
+      lastBillDate: '2026-07-05',
+      billingPeriod: '2025',
+    },
   },
   {
     id: 'p-1088',
@@ -142,6 +164,23 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
     },
     // Large lot, almost no summer lift — the classic private-well signature.
     consumption: buildConsumption(3.8, 1.15, 14.2),
+    customer: {
+      customerName: 'K. & J. Whitfield',
+      accountNumber: 'ACCT-77105-1',
+      customerClass: 'Residential',
+      meterSize: '1"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic',
+      serviceStartDate: '1998-06-01',
+    },
+    billing: {
+      monthlyServiceCharge: 42.75,
+      additionalFees: [{ feeType: 'Rural Service Surcharge', amount: 9.5 }],
+      totalMonthly: 52.25,
+      totalAnnual: 627.0,
+      lastBillDate: '2026-07-05',
+      billingPeriod: '2025',
+    },
   },
   {
     id: 'p-2311',
@@ -176,6 +215,26 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
       lastSurveyReturned: '2024-06-01',
     },
     consumption: buildConsumption(5.1, 2.4, 10.8),
+    customer: {
+      customerName: 'A. Nakamura',
+      accountNumber: 'ACCT-41002-9',
+      customerClass: 'Residential',
+      meterSize: '1"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic',
+      serviceStartDate: '2014-09-22',
+    },
+    billing: {
+      monthlyServiceCharge: 36.1,
+      additionalFees: [
+        { feeType: 'Backflow Test Fee', amount: 12.5 },
+        { feeType: 'Pool Season Fee', amount: 4.0 },
+      ],
+      totalMonthly: 52.6,
+      totalAnnual: 631.2,
+      lastBillDate: '2026-07-08',
+      billingPeriod: '2025',
+    },
   },
   {
     id: 'p-3120',
@@ -211,6 +270,26 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
       lastSurveyReturned: '2022-01-19',
     },
     consumption: buildConsumption(6.4, 2.9, 12.0),
+    customer: {
+      customerName: 'Palm Hollow Trust',
+      accountNumber: 'ACCT-60817-4',
+      customerClass: 'Residential',
+      meterSize: '1 1/2"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic + Irrigation',
+      serviceStartDate: '2003-11-04',
+    },
+    billing: {
+      monthlyServiceCharge: 58.9,
+      additionalFees: [
+        { feeType: 'Irrigation Service Fee', amount: 18.75 },
+        { feeType: 'Backflow Test Fee', amount: 12.5 },
+      ],
+      totalMonthly: 90.15,
+      totalAnnual: 1081.8,
+      lastBillDate: '2026-07-02',
+      billingPeriod: '2025',
+    },
   },
   {
     id: 'p-4077',
@@ -245,6 +324,19 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
       lastSurveyReturned: null,
     },
     consumption: buildConsumption(4.6, 2.2, 9.4),
+    // Deliberately unbilled in the demo set: this account exists in the CIS but
+    // was not in the billing extract, which is the case every screen has to
+    // render as "not supplied" rather than as $0.00.
+    customer: {
+      customerName: 'D. Corrigan',
+      accountNumber: 'ACCT-20554-7',
+      customerClass: 'Residential',
+      meterSize: '5/8"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic',
+      serviceStartDate: null,
+    },
+    billing: emptyBilling(),
   },
   {
     id: 'p-5150',
@@ -279,6 +371,26 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
       lastSurveyReturned: null,
     },
     consumption: buildConsumption(5.5, 1.2, 16.8),
+    customer: {
+      customerName: 'Okanagan Bench Orchards',
+      accountNumber: 'ACCT-33917-2',
+      customerClass: 'Agricultural',
+      meterSize: '2"',
+      serviceStatus: 'Active',
+      connectionType: 'Domestic + Irrigation',
+      serviceStartDate: '1986-04-18',
+    },
+    billing: {
+      monthlyServiceCharge: 74.6,
+      additionalFees: [
+        { feeType: 'Irrigation Service Fee', amount: 22.4 },
+        { feeType: 'Fire Line Charge', amount: 15.0 },
+      ],
+      totalMonthly: 112.0,
+      totalAnnual: 1344.0,
+      lastBillDate: '2026-07-03',
+      billingPeriod: '2025',
+    },
   },
 ];
 
@@ -515,7 +627,31 @@ export const DASHBOARD_STATS = {
   avgReviewMinutes: 6.4,
   inspectorsActive: 11,
   surveysOutstanding: 1902,
+  /**
+   * Customer/billing telemetry from the utility's billing extract. The class
+   * counts sum to `activeCustomers` minus the small institutional/agricultural
+   * tail, which is not broken out on the dashboard.
+   */
+  activeCustomers: 18470,
+  activeCustomersDelta: '+142 this quarter',
+  customersResidential: 16108,
+  customersCommercial: 1884,
+  customersIndustrial: 214,
+  avgMonthlyBilling: 61.38,
+  avgMonthlyBillingDelta: '+2.1% vs. last year',
 };
+
+/**
+ * Assessments completed by customer class. Shares are of assessments, not of
+ * the customer base — the programme is residential-first by design, so the
+ * residential share here runs ahead of its share of connections.
+ */
+export const CLASS_DISTRIBUTION = [
+  { label: 'Residential', count: 1046, share: 0.84 },
+  { label: 'Commercial', count: 142, share: 0.11 },
+  { label: 'Agricultural', count: 38, share: 0.03 },
+  { label: 'Industrial', count: 22, share: 0.02 },
+];
 
 export const THROUGHPUT_TREND = [62, 71, 68, 84, 79, 95, 102, 97, 118, 124, 131, 164];
 

@@ -8,25 +8,33 @@
     <!--
       Stamp the saved theme before first paint.
 
-      Without this, a light-theme user gets a full-screen flash of the dark
-      blue canvas on every load: the stylesheet defaults to dark, and React
-      cannot set the attribute until after it has mounted and painted once.
-      This is deliberately a blocking inline script rather than a module —
-      it has to run before the browser paints.
+      Without this, a dark-theme user gets a full-screen flash of the light
+      canvas on every load: the stylesheet defaults to light, and React cannot
+      set the attribute until after it has mounted and painted once. This is
+      deliberately a blocking inline script rather than a module — it has to
+      run before the browser paints.
 
-      Dark is the fallback for every failure path (no value, unknown value,
+      LIGHT is the fallback for every failure path (no value, unknown value,
       or storage that throws in private-browsing mode), which matches
-      ThemeProvider's own readStoredTheme(). Keep the storage key in sync
-      with THEME_STORAGE_KEY in src/components/ThemeContext.ts.
+      ThemeProvider's own readStoredTheme(). Enterprise consoles — Salesforce,
+      ServiceNow, Dynamics, ArcGIS Online, Azure Portal — all open light, and a
+      first-time viewer should meet this product on the same footing. Keep the
+      storage key in sync with THEME_STORAGE_KEY in
+      src/components/ThemeContext.ts.
     -->
     <script>
-      try {
-        if (localStorage.getItem('pc-theme') === 'light') {
-          document.documentElement.dataset.theme = 'light';
+      // The attribute is ALWAYS stamped, never left absent: the stylesheet's
+      // bare :root block still carries the dark values, so an unstamped
+      // document would paint dark regardless of what this script decided.
+      (function () {
+        var theme = 'light';
+        try {
+          if (localStorage.getItem('pc-theme') === 'dark') theme = 'dark';
+        } catch (e) {
+          /* storage blocked — keep the light default */
         }
-      } catch (e) {
-        /* storage blocked — fall through to the dark default */
-      }
+        document.documentElement.dataset.theme = theme;
+      })();
     </script>
   </head>
   <body>

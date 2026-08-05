@@ -184,6 +184,94 @@ function buildRecords(seed: RegionSeed): Record<string, string>[] {
   return records;
 }
 
+// ---------------------------------------------------------------------------
+// Customer & billing samples
+// ---------------------------------------------------------------------------
+
+const CUSTOMER_SURNAMES = [
+  'Delgado', 'Whitfield', 'Nakamura', 'Okafor', 'Lindqvist', 'Barrett', 'Vasquez',
+  'Thibault', 'Moreau', 'Sandhu', 'Ferreira', 'Kowalski',
+];
+
+const CLASSES = [
+  'Residential', 'Residential', 'Residential', 'Residential',
+  'Commercial', 'Agricultural', 'Irrigation', 'Industrial',
+];
+
+const METER_SIZES = ['5/8"', '5/8"', '3/4"', '1"', '1 1/2"', '2"'];
+
+const CONNECTION_TYPES = ['Domestic', 'Domestic', 'Domestic + Irrigation', 'Fire line'];
+
+const FEE_TYPES = [
+  'Backflow Test Fee',
+  'Irrigation Service Fee',
+  'Storm Water Fee',
+  'Fire Line Charge',
+  'Rural Service Surcharge',
+];
+
+/**
+ * A customer & billing extract for the same service area.
+ *
+ * It carries the property columns too, because a real CIS extract is keyed on
+ * the service address and the app still needs coordinates to assess a parcel —
+ * a billing-only file with no geometry would import but never promote.
+ *
+ * The defects here are as deliberate as the ones in the property samples: some
+ * rows have no meter size, some have no billing at all, and a few have fee
+ * lines that do not sum to the stated monthly total. Each one trips a specific
+ * validation check, so the validation page has something real to report.
+ */
+function buildBillingRecords(seed: RegionSeed): Record<string, string>[] {
+  return buildRecords(seed).map((row, i) => {
+    const r1 = rand(i + 601);
+    const r2 = rand(i + 751);
+    const r3 = rand(i + 907);
+
+    const customerClass = CLASSES[Math.floor(r1 * CLASSES.length)];
+    // Every sixth row ships without a meter size.
+    const meterSize = i % 6 === 4 ? '' : METER_SIZES[Math.floor(r2 * METER_SIZES.length)];
+    // Every ninth row has no billing on file at all.
+    const unbilled = i % 9 === 7;
+
+    const serviceCharge = 22 + Math.round(r1 * 6400) / 100;
+    const feeCount = r2 < 0.28 ? 0 : r2 < 0.78 ? 1 : 2;
+    const fees = Array.from({ length: feeCount }, (_, n) => ({
+      type: FEE_TYPES[Math.floor(rand(i + 300 + n * 37) * FEE_TYPES.length)],
+      amount: Math.round((3 + rand(i + 400 + n * 53) * 22) * 100) / 100,
+    }));
+    const feeSum = fees.reduce((sum, f) => sum + f.amount, 0);
+    // Every eleventh row's total is deliberately wrong, to trip the
+    // charge-plus-fees consistency check.
+    const drift = i % 11 === 3 ? 7.5 : 0;
+    const monthly = Math.round((serviceCharge + feeSum + drift) * 100) / 100;
+
+    const startYear = 1978 + Math.floor(r3 * 44);
+
+    return {
+      ...row,
+      CustomerName: `${String.fromCharCode(65 + (i % 26))}. ${CUSTOMER_SURNAMES[i % CUSTOMER_SURNAMES.length]}`,
+      CustomerClass: customerClass,
+      MeterSize: meterSize,
+      ServiceStatus: i % 17 === 9 ? 'Inactive' : 'Active',
+      ConnectionType: CONNECTION_TYPES[Math.floor(r3 * CONNECTION_TYPES.length)],
+      ServiceStartDate: `${startYear}-${String(1 + Math.floor(r1 * 12)).padStart(2, '0')}-${String(1 + Math.floor(r2 * 27)).padStart(2, '0')}`,
+      ServiceCharge: unbilled ? '' : `$${serviceCharge.toFixed(2)}`,
+      Fee_1_Type: fees[0]?.type ?? '',
+      Fee_1_Amount: fees[0] ? fees[0].amount.toFixed(2) : '',
+      Fee_2_Type: fees[1]?.type ?? '',
+      Fee_2_Amount: fees[1] ? fees[1].amount.toFixed(2) : '',
+      TotalMonthly: unbilled ? '' : `$${monthly.toFixed(2)}`,
+      TotalAnnual: unbilled ? '' : `$${(monthly * 12).toFixed(2)}`,
+      LastBillDate: '2026-07-05',
+      BillingPeriod: '2025',
+    };
+  });
+}
+
+/** Which kind of extract a sample represents — see `DatasetKind`. */
+export type SampleKind = 'property' | 'billing';
+
 export interface SampleDataset {
   key: string;
   label: string;
@@ -192,19 +280,41 @@ export interface SampleDataset {
   wellProviderKey: string;
   district: string;
   method: ImportMethod;
+  kind: SampleKind;
   records: Record<string, string>[];
 }
 
-export const SAMPLE_DATASETS: SampleDataset[] = REGION_SEEDS.map((seed) => ({
-  key: seed.key,
-  label: seed.label,
-  fileName: seed.fileName,
-  region: seed.region,
-  wellProviderKey: seed.wellProviderKey,
-  district: seed.district,
-  method: 'sample' as ImportMethod,
-  records: buildRecords(seed),
-}));
+export const SAMPLE_DATASETS: SampleDataset[] = [
+  ...REGION_SEEDS.map((seed) => ({
+    key: seed.key,
+    label: seed.label,
+    fileName: seed.fileName,
+    region: seed.region,
+    wellProviderKey: seed.wellProviderKey,
+    district: seed.district,
+    method: 'sample' as ImportMethod,
+    kind: 'property' as SampleKind,
+    records: buildRecords(seed),
+  })),
+  // Billing extracts for the two largest service areas. Keyed off the same
+  // seeds, so account numbers line up with the property samples.
+  ...REGION_SEEDS.slice(0, 2).map((seed) => ({
+    key: `${seed.key}-billing`,
+    label: `${seed.label.replace(' Sample Properties', '')} Customer & Billing Extract`,
+    fileName: seed.fileName.replace('.csv', '_CustomerBilling.csv'),
+    region: seed.region,
+    wellProviderKey: seed.wellProviderKey,
+    district: seed.district,
+    method: 'sample' as ImportMethod,
+    kind: 'billing' as SampleKind,
+    records: buildBillingRecords(seed),
+  })),
+];
+
+/** Samples offered for a given import kind. */
+export function samplesForKind(kind: SampleKind): SampleDataset[] {
+  return SAMPLE_DATASETS.filter((s) => s.kind === kind);
+}
 
 /**
  * Stand-in payload for the two import paths that cannot genuinely run in the
@@ -212,22 +322,29 @@ export const SAMPLE_DATASETS: SampleDataset[] = REGION_SEEDS.map((seed) => ({
  * by CORS on virtually every public host). Both are labelled as simulated in
  * the UI; only the row source is faked, the validation that follows is real.
  */
-export function simulatedRecordsFor(hint: string): SampleDataset {
+export function simulatedRecordsFor(hint: string, kind: SampleKind = 'property'): SampleDataset {
   const h = hint.toLowerCase();
+  const pool = samplesForKind(kind);
   // Match on any region, district or city term that appears in the filename/URL,
   // so "durham-properties.xlsx" lands on the Ontario sample rather than the default.
-  const match = SAMPLE_DATASETS.find((s) =>
+  const match = pool.find((s) =>
     [s.region.split(',')[0], s.district, ...s.label.split(' ')]
       .filter((t) => t.length > 3)
       .some((t) => h.includes(t.toLowerCase()))
   );
-  return match ?? SAMPLE_DATASETS[0];
+  return match ?? pool[0] ?? SAMPLE_DATASETS[0];
 }
 
-/** Example URLs offered on the import card. */
+/** Example URLs offered on the import card, per dataset kind. */
 export const URL_EXAMPLES = [
   'https://city.gov/properties.csv',
   'https://county.gov/wells.xlsx',
   'https://services.arcgis.com/.../FeatureServer/0/query?f=json',
   'https://example.com/property.json',
+];
+
+export const BILLING_URL_EXAMPLES = [
+  'https://city.gov/customer-data.csv',
+  'https://city.gov/billing/service-connections.json',
+  'https://utility.gov/exports/CustomerBilling.xlsx',
 ];

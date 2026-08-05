@@ -5,7 +5,7 @@ import { AssessmentStatusBadge, RiskBadge } from './ui/StatusBadge';
 import { useToast } from './ToastContext';
 import { geocodeAddress } from '../services/geocode';
 import type { PropertyRecord } from '../types/platform';
-import { emptyCisRecord, emptyConsumption } from '../types/platform';
+import { emptyBilling, emptyCisRecord, emptyConsumption, emptyCustomerAccount } from '../types/platform';
 
 type SearchMode = 'address' | 'parcel' | 'coords';
 
@@ -53,6 +53,10 @@ function adHocRecord(label: string, lat: number, lng: number): PropertyRecord {
     imagery: { satellite: false, streetView: false, driveBy: 0 },
     cis: emptyCisRecord(),
     consumption: emptyConsumption(),
+    // An ad-hoc coordinate lookup has no account behind it, so there is no
+    // customer or billing record to show — only empty ones.
+    customer: emptyCustomerAccount(),
+    billing: emptyBilling(),
   };
 }
 

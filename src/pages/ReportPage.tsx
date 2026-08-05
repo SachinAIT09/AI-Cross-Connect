@@ -11,6 +11,9 @@ import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { RiskResult } from '../utils/risk';
 import type { AssessmentSummary } from '../utils/summary';
 import { formatDistance } from '../utils/distance';
+import { feesTotal, formatMoney } from '../utils/billing';
+import { VISION_MODEL_LABEL } from '../services/vision';
+import { BillingFeeTable } from '../components/CustomerBillingPanel';
 import { CURRENT_INSPECTOR } from '../data/demoData';
 
 interface ReportPageProps {
@@ -233,9 +236,91 @@ export const ReportPage = ({
           </dl>
         </section>
 
-        {/* 2 — Overall risk */}
+        {/* 2 — Customer & service connection */}
+        <section className="report-section">
+          <h3>2. Customer & Service Connection</h3>
+          <dl className="report-grid">
+            <div>
+              <dt>Customer name</dt>
+              <dd>{property.customer.customerName || '—'}</dd>
+            </div>
+            <div>
+              <dt>Account number</dt>
+              <dd className="mono">{property.customer.accountNumber || '—'}</dd>
+            </div>
+            <div>
+              <dt>Customer class</dt>
+              <dd>{property.customer.customerClass}</dd>
+            </div>
+            <div>
+              <dt>Meter size</dt>
+              <dd className="mono">{property.customer.meterSize ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Service status</dt>
+              <dd>{property.customer.serviceStatus}</dd>
+            </div>
+            <div>
+              <dt>Connection type</dt>
+              <dd>{property.customer.connectionType ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Service start date</dt>
+              <dd className="mono">{property.customer.serviceStartDate ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Metered services</dt>
+              <dd className="mono">
+                {property.cis.meterCount === 0 ? 'None on file' : property.cis.meterCount}
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        {/* 3 — Billing summary */}
+        <section className="report-section">
+          <h3>3. Billing Summary</h3>
+          <dl className="report-grid">
+            <div>
+              <dt>Monthly service charge</dt>
+              <dd className="mono">{formatMoney(property.billing.monthlyServiceCharge)}</dd>
+            </div>
+            <div>
+              <dt>Additional fees</dt>
+              <dd className="mono">
+                {property.billing.additionalFees.length > 0
+                  ? formatMoney(feesTotal(property.billing.additionalFees))
+                  : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt>Total monthly bill</dt>
+              <dd className="mono">{formatMoney(property.billing.totalMonthly)}</dd>
+            </div>
+            <div>
+              <dt>Annual billing</dt>
+              <dd className="mono">{formatMoney(property.billing.totalAnnual)}</dd>
+            </div>
+            <div>
+              <dt>Billing period</dt>
+              <dd className="mono">{property.billing.billingPeriod ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Last bill date</dt>
+              <dd className="mono">{property.billing.lastBillDate ?? '—'}</dd>
+            </div>
+          </dl>
+          <BillingFeeTable billing={property.billing} />
+          <p className="report-note">
+            Charges as billed by the utility billing system and reproduced here unchanged. Billing is
+            business context for this determination; it is not evidence of a cross-connection and does
+            not contribute to the risk score in section 4.
+          </p>
+        </section>
+
+        {/* 4 — Overall risk */}
         <section className="report-section report-risk">
-          <h3>2. Overall Risk Determination</h3>
+          <h3>4. Overall Risk Determination</h3>
           <div className="report-riskrow">
             <RiskGauge score={risk.score} tier={risk.tier} size={150} />
             <div>
@@ -257,9 +342,9 @@ export const ReportPage = ({
           </div>
         </section>
 
-        {/* 3 — AI summary */}
+        {/* 5 — AI summary */}
         <section className="report-section">
-          <h3>3. AI Assessment Summary</h3>
+          <h3>5. AI Assessment Summary</h3>
           <p className="report-lead">{summary.headline}</p>
           {summary.detail.map((line) => (
             <p key={line} className="report-body">
@@ -267,14 +352,14 @@ export const ReportPage = ({
             </p>
           ))}
           <p className="report-note">
-            Generated from GPT-4o vision output
+            Generated from {VISION_MODEL_LABEL} output
             {analysedAt ? ` on ${new Date(analysedAt).toLocaleString()}` : ''}. Advisory only.
           </p>
         </section>
 
-        {/* 4 — Detected assets */}
+        {/* 6 — Detected assets */}
         <section className="report-section">
-          <h3>4. Detected Assets & Inspector Determination</h3>
+          <h3>6. Detected Assets & Inspector Determination</h3>
           <div className="tablewrap">
             <table className="dt report-table">
               <thead>
@@ -336,9 +421,9 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 5 — Registry */}
+        {/* 7 — Registry */}
         <section className="report-section">
-          <h3>5. Government Well Registry</h3>
+          <h3>7. Government Well Registry</h3>
           {assessment.wellMatch ? (
             <>
               <dl className="report-grid">
@@ -370,17 +455,17 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 6 — Annotated imagery */}
+        {/* 8 — Annotated imagery */}
         <section className="report-section report-imagery">
           {/* Not "Annotated" — the overlays were removed because the model
               returns no coordinates. The heading should not promise them. */}
-          <h3>6. Property Imagery</h3>
+          <h3>8. Property Imagery</h3>
           <AnnotatedImageGrid images={assessment.images} findings={findings} />
         </section>
 
-        {/* 7 — Inspector notes */}
+        {/* 9 — Inspector notes */}
         <section className="report-section">
-          <h3>7. Inspector Notes</h3>
+          <h3>9. Inspector Notes</h3>
           {inspectorNotes.length === 0 ? (
             <p className="report-body">No inspector notes were recorded for this assessment.</p>
           ) : (
@@ -395,9 +480,9 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 8 — Recommendation */}
+        {/* 10 — Recommendation */}
         <section className="report-section report-reco">
-          <h3>8. Recommendation</h3>
+          <h3>10. Recommendation</h3>
           <div className="report-recobox">
             <ShieldAlert size={18} />
             <div>
@@ -409,10 +494,10 @@ export const ReportPage = ({
           </div>
         </section>
 
-        {/* 9 — Prior history */}
+        {/* 11 — Prior history */}
         {history.length > 0 && (
           <section className="report-section">
-            <h3>9. Prior Inspection History</h3>
+            <h3>11. Prior Inspection History</h3>
             <div className="tablewrap">
               <table className="dt report-table">
                 <thead>
