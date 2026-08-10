@@ -164,7 +164,7 @@ export const PropertyOverviewPage = ({
         meta={
           <>
             <AssessmentStatusBadge status={property.assessmentStatus} />
-            {property.riskTier && <RiskBadge tier={property.riskTier} />}
+            {property.riskTier && <RiskBadge tier={property.riskTier} disposition={property.disposition} />}
             <StatusBadge tone="neutral">
               <Hash size={12} />
               {property.parcelNumber}
@@ -586,19 +586,21 @@ export const PropertyOverviewPage = ({
               icon={<Satellite size={15} />}
               label="Satellite image"
               count={bySource('satellite')}
-              expected={property.imagery.satellite}
+              unavailableReason={retrievalBlockedReason('satellite', hasCoords)}
             />
             <ImageryStat
               icon={<Car size={15} />}
               label="Street view"
               count={bySource('street_view')}
-              expected={property.imagery.streetView}
+              unavailableReason={retrievalBlockedReason('street_view', hasCoords)}
             />
             <ImageryStat
               icon={<Camera size={15} />}
               label="Drive-by images"
               count={bySource('drive_by')}
-              expected={property.imagery.driveBy > 0}
+              /* Drive-by photographs are uploaded by an inspector, never
+                 retrieved, so there is nothing to be unavailable. */
+              unavailableReason={null}
             />
           </div>
 
@@ -747,20 +749,31 @@ interface ImageryStatProps {
   icon: React.ReactNode;
   label: string;
   count: number;
-  expected: boolean;
+  /**
+   * Why this source cannot be retrieved, or null when it can.
+   *
+   * Replaces an `expected` boolean that came from a seeded flag on the property
+   * record and rendered as "Available — not yet attached". Nothing stored
+   * imagery, and nothing had checked whether any existed for that parcel, so
+   * the sentence asserted a fact the app did not have. This reports what is
+   * actually knowable: what is attached, and whether retrieval is configured.
+   */
+  unavailableReason: string | null;
 }
 
-const ImageryStat = ({ icon, label, count, expected }: ImageryStatProps) => (
-  <div className={`imagery-stat ${count > 0 ? 'is-present' : expected ? 'is-expected' : 'is-absent'}`}>
+const ImageryStat = ({ icon, label, count, unavailableReason }: ImageryStatProps) => (
+  <div
+    className={`imagery-stat ${
+      count > 0 ? 'is-present' : unavailableReason ? 'is-absent' : 'is-expected'
+    }`}
+  >
     <span className="imagery-icon">{icon}</span>
     <div>
       <strong>{label}</strong>
       <span>
         {count > 0
           ? `${count} attached`
-          : expected
-            ? 'Available — not yet attached'
-            : 'Not available for this parcel'}
+          : (unavailableReason ?? 'Not attached — can be retrieved')}
       </span>
     </div>
   </div>

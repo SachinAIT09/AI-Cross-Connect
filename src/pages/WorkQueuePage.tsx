@@ -742,7 +742,7 @@ const QueueRow = ({
       </td>
       <td>
         {property.riskTier ? (
-          <RiskBadge tier={property.riskTier} />
+          <RiskBadge tier={property.riskTier} disposition={property.disposition} />
         ) : (
           <span className="text-muted-dim">—</span>
         )}
@@ -785,7 +785,7 @@ const MiniRow = ({
         </span>
       </span>
       <span className="prow-badges">
-        {property.riskTier && <RiskBadge tier={property.riskTier} />}
+        {property.riskTier && <RiskBadge tier={property.riskTier} disposition={property.disposition} />}
         <AssessmentStatusBadge status={property.assessmentStatus} />
       </span>
     </button>

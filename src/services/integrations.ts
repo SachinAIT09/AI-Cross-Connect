@@ -3,6 +3,7 @@ import type { PropertyRecord } from '../types/platform';
 import { buildDeterminationRecord } from './determinationRecord';
 import { fetchWithTimeout } from './http';
 import { IntegrationError } from './integrationError';
+import { evaluateReviewGate } from '../utils/reviewGate';
 
 /**
  * Outbound handoff to a utility system of record.
@@ -143,6 +144,15 @@ export async function sendDetermination(
   // nothing is how a determination goes unfiled while everyone believes it
   // was transmitted.
   if (!spec.configured) throw new IntegrationError(spec.unconfiguredReason);
+
+  /*
+   * Nothing unreviewed is transmitted. This previously relied on a human
+   * navigating to the report page to reach the send control — a workflow
+   * accident, not a gate. A determination reaching a utility's system of record
+   * carries the programme's name on it and must carry a specialist's decision.
+   */
+  const gate = evaluateReviewGate(assessment.aiFindings, assessment.reviews);
+  if (!gate.passed) throw new IntegrationError(gate.reason ?? 'This determination is not yet reviewed.');
 
   const body = JSON.stringify(buildDeterminationRecord(assessment, property));
 

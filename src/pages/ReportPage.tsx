@@ -30,6 +30,7 @@ import { INTEGRATION_TARGETS, INTEGRATION_TARGET_KEYS } from '../services/integr
 import { IntegrationError } from '../services/integrationError';
 import { BillingFeeTable } from '../components/CustomerBillingPanel';
 import { CURRENT_INSPECTOR } from '../data/demoData';
+import { evaluateReviewGate } from '../utils/reviewGate';
 
 interface ReportPageProps {
   property: PropertyRecord;
@@ -85,6 +86,14 @@ export const ReportPage = ({
   onSendTo,
   onHome,
 }: ReportPageProps) => {
+  /*
+   * Unreviewed determinations cannot be exported or transmitted.
+   *
+   * The services enforce this by throwing, so this is presentation: the control
+   * is disabled and SAYS WHY, rather than failing when pressed.
+   */
+  const gate = evaluateReviewGate(assessment.aiFindings, assessment.reviews);
+
   const [output, setOutput] = useState<OutputTab>('determination');
 
   const findings = assessment.aiFindings;
@@ -184,11 +193,23 @@ export const ReportPage = ({
           }
           actions={
             <>
-              <button type="button" className="btn btn-ghost" onClick={onExportJson}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportJson}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
                 <FileJson size={15} />
                 Export JSON
               </button>
-              <button type="button" className="btn btn-ghost" onClick={onExportCsv}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportCsv}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
                 <Download size={15} />
                 Export CSV
               </button>
@@ -222,11 +243,13 @@ export const ReportPage = ({
                     type="button"
                     className="btn btn-ghost"
                     onClick={() => void sendTo(key)}
-                    disabled={!spec.configured || handoff.phase === 'sending'}
+                    disabled={!spec.configured || !gate.passed || handoff.phase === 'sending'}
                     title={
-                      spec.configured
-                        ? `Send this determination to ${spec.label}`
-                        : spec.unconfiguredReason
+                      !spec.configured
+                        ? spec.unconfiguredReason
+                        : !gate.passed
+                          ? (gate.reason ?? undefined)
+                          : `Send this determination to ${spec.label}`
                     }
                   >
                     {sending ? <Loader2 size={15} className="spin" /> : <Share2 size={15} />}
@@ -346,7 +369,13 @@ export const ReportPage = ({
                 <Share2 size={15} />
                 Retry
               </button>
-              <button type="button" className="btn btn-ghost" onClick={onExportJson}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportJson}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
                 <FileJson size={15} />
                 Export determination (JSON)
               </button>
@@ -850,11 +879,23 @@ export const ReportPage = ({
           </p>
         </div>
         <div className="btnrow">
-          <button type="button" className="btn btn-soft" onClick={onExportJson}>
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={onExportJson}
+            disabled={!gate.passed}
+            title={gate.reason ?? undefined}
+          >
             <FileJson size={15} />
             JSON
           </button>
-          <button type="button" className="btn btn-soft" onClick={onExportCsv}>
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={onExportCsv}
+            disabled={!gate.passed}
+            title={gate.reason ?? undefined}
+          >
             <Download size={15} />
             CSV
           </button>

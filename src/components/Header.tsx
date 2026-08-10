@@ -53,8 +53,10 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
         Platform chrome, carried over so this module looks native inside the
         PowerConnect shell. Inert here — this build has no multi-company
         switching, i18n, notifications, settings, or auth, so each of these
-        is a real dropdown-styled control (so it reads as a functioning
-        header, not a placeholder) but does nothing beyond its tooltip.
+        is a real dropdown-styled control but is DISABLED, so its inertness is
+        visible before it is clicked rather than discovered by clicking. A
+        control that looks live and silently does nothing is the small version
+        of every other honesty problem in this build.
 
         The tooltips say "available in the full platform" rather than naming
         the build stage. An inert control has to be honest about being inert,
@@ -63,6 +65,7 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
       <button
         type="button"
         className="topselect hidden lg:flex"
+        disabled
         title="Switch organisation — available in the full platform"
       >
         <Building2 size={14} />
@@ -75,6 +78,7 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
       <button
         type="button"
         className="topselect"
+        disabled
         title="Language — available in the full platform"
       >
         <Globe size={14} />

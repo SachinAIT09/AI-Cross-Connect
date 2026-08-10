@@ -237,9 +237,9 @@ export function toPropertyRecord(row: DatasetRow, dataset: Dataset): PropertyRec
     assessmentStatus: row.assessmentStatus,
     lastInspection: row.lastAssessment,
     riskTier: row.riskTier,
+    disposition: null,
     wellProviderKey: dataset.wellProviderKey,
     saved: false,
-    imagery: { satellite: true, streetView: true, driveBy: 0 },
     // An imported parcel carries no CIS linkage until the account is matched.
     // The UI reports that honestly rather than inventing a record.
     cis: {

@@ -1,3 +1,5 @@
+import type { RiskDisposition } from '../../utils/risk';
+import { DISPOSITION_LABEL } from '../../utils/risk';
 import { clsx } from 'clsx';
 import type { ReactNode } from 'react';
 import type { AssessmentStatus, RiskTier } from '../../types/platform';
@@ -27,11 +29,43 @@ const RISK_TONE: Record<RiskTier, BadgeTone> = {
   CRITICAL: 'danger',
 };
 
-export const RiskBadge = ({ tier }: { tier: RiskTier }) => (
-  <span className={clsx('sbadge', `t-${RISK_TONE[tier]}`, tier === 'CRITICAL' && 'is-critical')}>
-    {tier}
-  </span>
-);
+/**
+ * The single risk headline.
+ *
+ * `disposition` wins when the property has one, because it is the answer in the
+ * client's vocabulary and it is what the report headlines. `tier` is the score
+ * band and is only shown when no determination has been reached yet.
+ *
+ * They are computed differently and CAN disagree — a parcel whose containment
+ * is undetermined scores 0 (tier LOW) with disposition REQUIRES_REVIEW. Badging
+ * the tier here meant that property read "LOW" in the queue and "requires
+ * review" on its own report.
+ */
+export const RiskBadge = ({
+  tier,
+  disposition,
+}: {
+  tier: RiskTier;
+  disposition?: RiskDisposition | null;
+}) => {
+  if (disposition) {
+    const tone: BadgeTone =
+      disposition === 'HIGH_RISK' ? 'danger' : disposition === 'LOW_RISK' ? 'ok' : 'warn';
+    return (
+      <span
+        className={clsx('sbadge', `t-${tone}`, tier === 'CRITICAL' && 'is-critical')}
+        title={`Score band ${tier}`}
+      >
+        {DISPOSITION_LABEL[disposition]}
+      </span>
+    );
+  }
+  return (
+    <span className={clsx('sbadge', `t-${RISK_TONE[tier]}`, tier === 'CRITICAL' && 'is-critical')}>
+      {tier}
+    </span>
+  );
+};
 
 const STATUS_TONE: Record<AssessmentStatus, BadgeTone> = {
   'Not assessed': 'neutral',

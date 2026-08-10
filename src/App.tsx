@@ -414,7 +414,15 @@ function App() {
     setProperties((prev) =>
       prev.map((p) =>
         p.id === property.id
-          ? { ...p, assessmentStatus: nextStatus, riskTier: risk.tier, lastInspection: now }
+          ? {
+              ...p,
+              assessmentStatus: nextStatus,
+              riskTier: risk.tier,
+              // The headline. Written alongside the tier so the queue and the
+              // report can never disagree about what this property concluded.
+              disposition: risk.disposition,
+              lastInspection: now,
+            }
           : p
       )
     );
@@ -527,6 +535,7 @@ function App() {
                     ...p,
                     assessmentStatus: 'In review' as AssessmentStatus,
                     riskTier: run.risk.tier,
+                    disposition: run.risk.disposition,
                     lastInspection: run.analysedAt,
                   }
                 : p

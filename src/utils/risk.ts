@@ -46,6 +46,16 @@ export interface RiskFactor {
   humanConfirmed: boolean;
   /** Where the evidence came from — shown so the score is auditable. */
   source: 'Registry' | 'Imagery' | 'System of record' | 'Billing' | 'Combined';
+  /**
+   * Whether the client asked for this factor, or we inferred it.
+   *
+   * The client specified three triggers: a well on the property, multiple water
+   * meters, and a storage tank. Everything else here is domain logic this team
+   * added — defensible, but ours. Rendering the two identically invites a
+   * reader to believe the whole model was specified, so the origin travels with
+   * the factor and the UI marks it.
+   */
+  origin: 'client-specified' | 'inferred';
 }
 
 /** A factor that lowers exposure rather than raising it. */
@@ -245,6 +255,7 @@ export function assessRisk({
   const factors: RiskFactor[] = [
     {
       id: 'auxiliary-supply',
+      origin: 'client-specified',
       label: wellEvidence
         ? wellEvidence.weight >= 28
           ? 'Auxiliary water supply indicated'
@@ -261,6 +272,7 @@ export function assessRisk({
     },
     {
       id: 'storage-tank',
+      origin: 'client-specified',
       label: 'Water storage tank on site',
       detail:
         'An above-ground tank can hold non-potable water and be tied into the premise plumbing.',
@@ -272,6 +284,7 @@ export function assessRisk({
     },
     {
       id: 'consumption-signature',
+      origin: 'inferred',
       label: 'Billing pattern suggests an auxiliary supply',
       detail: `Summer usage averages ${consumption.summerAverage.toFixed(1)} kgal against a district median of ${consumption.districtSummerMedian.toFixed(1)} kgal for comparable lots. Outdoor demand appears not to be crossing the meter.`,
       impact: 15,
@@ -282,6 +295,7 @@ export function assessRisk({
     },
     {
       id: 'meter-discrepancy',
+      origin: 'client-specified',
       label: 'Unrecorded service connection',
       detail: `Imagery indicates ${observedMeters} metered services against ${recordedMeters} on file. An unpermitted connection bypasses the utility's protection requirements.`,
       impact: 18,
@@ -292,6 +306,7 @@ export function assessRisk({
     },
     {
       id: 'irrigation',
+      origin: 'inferred',
       // Rule 2: keyed off the metered irrigation service and the permit record,
       // never off the presence of a protective assembly.
       label: 'Dedicated irrigation service',
@@ -305,6 +320,7 @@ export function assessRisk({
     },
     {
       id: 'pool',
+      origin: 'inferred',
       label: 'Pool or spa on record',
       detail: 'Pool fill lines are a recognised residential cross-connection hazard.',
       impact: 8,
@@ -315,6 +331,7 @@ export function assessRisk({
     },
     {
       id: 'unprotected-hazard',
+      origin: 'inferred',
       label: assemblyUnknown
         ? 'Hazard present, containment not verified'
         : 'Hazard present with no containment assembly',
@@ -329,6 +346,7 @@ export function assessRisk({
     },
     {
       id: 'test-overdue',
+      origin: 'inferred',
       label: 'Assembly test overdue',
       detail: `The ${cis.backflowAssembly.type ?? 'assembly'} on file was due for its annual test on ${cis.backflowAssembly.testDueOn}. An untested assembly cannot be relied on.`,
       impact: 12,

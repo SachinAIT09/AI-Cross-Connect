@@ -3,6 +3,7 @@ import { CATEGORY_LABELS, isReviewStale, reasonLabel } from '../types/assessment
 import type { PropertyRecord } from '../types/platform';
 import { feesTotal, moneyCell } from '../utils/billing';
 import { buildDeterminationRecord } from './determinationRecord';
+import { assertReviewed } from '../utils/reviewGate';
 import { VISION_MODEL_LABEL } from './vision';
 
 export function download(filename: string, content: string, mimeType: string) {
@@ -18,6 +19,9 @@ export function download(filename: string, content: string, mimeType: string) {
 }
 
 export function exportAssessmentAsJson(assessment: PropertyAssessment, property?: PropertyRecord) {
+  // Hard gate. An unreviewed determination does not leave the application,
+  // whatever the UI happened to allow.
+  assertReviewed(assessment.aiFindings, assessment.reviews);
   // Serialises the shared determination record — the same object the outbound
   // connector transmits, so the file an analyst opens and the payload a system
   // of record receives can never describe the determination differently.
@@ -73,6 +77,9 @@ export function toCsv(rows: unknown[][]): string {
 }
 
 export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?: PropertyRecord) {
+  // Hard gate. An unreviewed determination does not leave the application,
+  // whatever the UI happened to allow.
+  assertReviewed(assessment.aiFindings, assessment.reviews);
   const f = assessment.aiFindings;
 
   /*

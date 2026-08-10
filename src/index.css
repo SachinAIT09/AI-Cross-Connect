@@ -7404,3 +7404,35 @@ table.dt a.maplink:hover {
     display: block;
   }
 }
+
+
+/* ---------- risk factors: client-specified vs inferred ---------- */
+
+/*
+ * An inferred factor is our domain logic, not something the client asked for.
+ * Marked with a dashed leading edge and a labelled chip so a reader can tell at
+ * a glance which parts of the score they specified and which parts we added.
+ */
+.riskfactor.is-inferred {
+  border-left-style: dashed;
+}
+
+.riskfactor-inferred {
+  margin-left: 0.5rem;
+  padding: 1px 0.375rem;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+  vertical-align: middle;
+}
+
+/* Inert platform chrome: visibly unavailable rather than silently dead. */
+.topselect:disabled,
+.topicon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

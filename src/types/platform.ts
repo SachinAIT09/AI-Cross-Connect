@@ -1,3 +1,4 @@
+import type { RiskDisposition } from '../utils/risk';
 /**
  * Platform-level types: the enterprise wrapper around the existing assessment
  * domain in `types/assessment.ts`.
@@ -178,13 +179,35 @@ export interface PropertyRecord {
   assessmentStatus: AssessmentStatus;
   lastInspection: string | null;
   riskTier: RiskTier | null;
+  /**
+   * THE HEADLINE. What this property's assessment concluded, in the client's
+   * own vocabulary: HIGH RISK / REQUIRES REVIEW / LOW RISK.
+   *
+   * `riskTier` and `disposition` are computed differently and could disagree —
+   * a parcel whose containment is undetermined scores 0 (tier LOW) while its
+   * disposition is REQUIRES_REVIEW. The queue badged the tier and the report
+   * headlined the disposition, so the same property read "LOW" on one screen
+   * and "requires review" on the next.
+   *
+   * This is now the single value every surface headlines. `riskTier` is
+   * retained as the SCORE BAND — it drives triage ordering in utils/priority
+   * and is shown as supporting detail — but it is no longer a headline
+   * anywhere. Null until the property has been assessed.
+   */
+  disposition: RiskDisposition | null;
   wellProviderKey: string;
   saved: boolean;
-  imagery: {
-    satellite: boolean;
-    streetView: boolean;
-    driveBy: number;
-  };
+  /*
+   * `imagery: { satellite, streetView, driveBy }` WAS REMOVED FROM THIS TYPE.
+   *
+   * They were seeded booleans claiming imagery was on file for a parcel. No
+   * imagery is stored anywhere — findings are, deliberately — and nothing had
+   * checked whether any existed, so the Property Overview rendered "Available
+   * — not yet attached" as a statement of fact about a parcel it knew nothing
+   * about. What is attached now comes from the assessment's own images, and
+   * whether a source can be retrieved comes from `retrievalBlockedReason`,
+   * which reflects the actual configuration.
+   */
   cis: CisRecord;
   consumption: ConsumptionProfile;
   customer: CustomerAccount;

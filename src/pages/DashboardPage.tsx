@@ -389,7 +389,7 @@ export const DashboardPage = ({
           </p>
           <p className="scard-prose">
             Until that exists, the honest figure is none. Per-detector precision and recall will be
-            reported here once a validated sample has been collected; a single blended
+            reported here once enough field-confirmed determinations have been collected; a single blended
             &ldquo;accuracy&rdquo; percentage would in any case be the wrong measure for a screen
             where the conditions being looked for are rare.
           </p>
