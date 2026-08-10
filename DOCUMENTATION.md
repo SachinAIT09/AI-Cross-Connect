@@ -4,7 +4,7 @@
 
 An AI-assisted property assessment platform for residential **cross-connection control** programmes, presented as a module inside the PowerConnect.AI utility shell.
 
-A utility onboards a property dataset, picks a parcel, attaches imagery, runs a vision model against it, corroborates the findings against a government well registry, has a certified specialist confirm or reject each finding, scores the cross-connection risk, and issues a report.
+A utility onboards a property dataset, picks a parcel, retrieves aerial and street-level imagery from its coordinates, runs a vision model against it, determines whether any registered well is **on that parcel** by testing it against a live county assessor boundary, has a certified specialist confirm or reject each finding, scores the cross-connection risk, and issues a report that can be transmitted to CCS or KloudGin.
 
 ```
 Data Sources → Dashboard (work queue) → Property Overview → AI Processing
@@ -13,7 +13,7 @@ Data Sources → Dashboard (work queue) → Property Overview → AI Processing
 
 **Design principle.** The utility's own systems are the source of truth. Meters and backflow assemblies are utility assets — permitted, inventoried and annually tested — so the vision model is a *second observer* against them, not the authority. What it contributes is **disagreement**, and a disagreement usually means an unrecorded connection. Billing history and registry records carry more weight than imagery for the question that actually matters: does this property have an auxiliary water supply?
 
-> **Status.** Frontend-only proof of concept. No backend, no database, no authentication, no tests. State lives in React and is lost on refresh. The OpenAI key ships to the browser. See [§14 Limitations](#14-limitations).
+> **Status.** Frontend-only proof of concept. No backend, no database, no authentication. State lives in React and is lost on refresh, and the vision provider's credentials ship to the browser. **Accuracy is not measured and there is no accuracy figure anywhere in the product** — see [§14 Limitations](#14-limitations).
 
 ---
 
@@ -27,6 +27,7 @@ Data Sources → Dashboard (work queue) → Property Overview → AI Processing
 6. [Navigation model](#6-navigation-model)
 7. [Module: Data Sources](#7-module-data-sources)
 8. [Module: Assessment workflow](#8-module-assessment-workflow)
+   - [8.8 On-parcel well determination](#88-on-parcel-well-determination--the-clients-second-requirement)
 9. [Domain model](#9-domain-model)
 10. [Services](#10-services)
 11. [Derived layers](#11-derived-layers)
@@ -39,46 +40,54 @@ Data Sources → Dashboard (work queue) → Property Overview → AI Processing
 
 ## 1. What is real vs. what is simulated
 
-**Read this before demonstrating the product.** The application is deliberately honest on screen about which is which — every simulated path carries a visible label — but this is the consolidated list.
+**Read this before demonstrating the product.** Every remaining simulated path is
+labelled on screen; this is the consolidated list.
 
 ### Genuinely working
 
 | Capability | Where | Notes |
 |---|---|---|
-| **GPT-4o vision analysis** | `services/openai.ts` | A real, billed API call. Sends every attached image in one request. |
+| **Vision analysis** | `services/vision.ts` → `bedrock.ts` / `openai.ts` | A real, billed call. **Default is Bedrock (Claude Sonnet 4.5)**; OpenAI is the alternate. Runs **two concurrent passes** — street-level for meters and assemblies, aerial for tanks and wells. |
+| **Automatic imagery retrieval** | `services/imagery.ts` → `esriImagery.ts` / `googleImagery.ts` | Esri aerial is **keyless** and composites Web Mercator tiles on a canvas with a zoom ladder and grey-placeholder detection. Google Street View needs a key. |
+| **On-parcel well determination** | `services/wellFusion.ts`, `utils/containment.ts`, `services/parcelDataset.ts` | Point-in-polygon against a live county assessor boundary, or an exact registry parcel-identifier match. See §8.8. |
+| **Government well registries** | `services/wellDataset.ts` | Five live endpoints: CA DWR OSWCR, SFWMD DBHYDRO, NY DEC, BC GWELLS, Ontario WWIS. Status, permit, completion date, use type and depth are carried where published. |
+| **Parcel boundaries** | `services/parcelDataset.ts` | NY statewide public parcels, live. Coverage is 38 of 62 counties — elsewhere returns a typed `no_provider` / `not_found`. |
 | **Address geocoding** | `services/geocode.ts` | Live OpenStreetMap Nominatim lookup. |
-| **Government well registries** | `services/wellDataset.ts` | Five live public endpoints: CA DWR OSWCR, SFWMD DBHYDRO, NY DEC, BC GWELLS, Ontario WWIS. |
-| **CSV / JSON dataset parsing** | `utils/datasetImport.ts` | RFC-4180-ish parser with quote and delimiter sniffing. |
-| **Column mapping** | `utils/datasetImport.ts` | Alias-based detection against an arbitrary header row. |
-| **Every validation figure** | `utils/datasetImport.ts` | Row counts, duplicate IDs, missing coordinates, blank addresses — all computed from actual data, including for the public samples. |
-| **Risk scoring** | `utils/risk.ts` | Transparent additive model; recalculates live as the inspector decides. |
-| **Assessment narrative** | `utils/summary.ts` | Composed from the findings on screen — no second model call, so it cannot drift. |
-| **Inspector review & staleness** | `types/assessment.ts` | Decision snapshots and `isReviewStale()` logic. |
+| **Outbound HTTP discipline** | `services/http.ts` | Per-host rate spacing, timeouts, retry with jitter, `Retry-After`. Covers 9 of 11 outbound calls — **the two vision SDKs bypass it.** |
+| **CSV / TSV / JSON parsing** | `utils/datasetImport.ts` | RFC-4180-ish parser with quote and delimiter sniffing. |
+| **Every validation figure** | `utils/datasetImport.ts` | Row counts, duplicate IDs, missing coordinates — computed from actual data. |
+| **Risk scoring** | `utils/risk.ts`, `utils/riskRules.ts` | Transparent additive model plus three deterministic rules; recalculates live as the inspector decides. |
+| **Dashboard KPIs** | `utils/dashboardStats.ts` | Computed from the loaded portfolio and filed determinations. |
+| **Detection regions** | `components/AnnotatedImage.tsx` | Returned by the model itself, always captioned **estimated**. |
+| **Inspector review & staleness** | `types/assessment.ts` | Decision snapshots and `isReviewStale()`. |
+| **Review gate** | `utils/reviewGate.ts` | Unreviewed determinations **cannot** be exported or transmitted — enforced by throwing in the services, not only by disabling controls. |
 | **JSON / CSV export** | `services/exportAssessment.ts` | Real downloads, with CSV-injection defence. |
-| **PDF generation** | `pages/ReportPage.tsx` | `window.print()` against a dedicated print stylesheet. |
+| **CCS / KloudGin handoff** | `services/integrations.ts` | A real HTTPS POST with receipt and reference-id capture. Inert until an endpoint is configured. |
+| **Concurrent assessment** | `utils/concurrency.ts`, `services/assessmentRun.ts` | Bounded worker pool; several parcels assessed at once. |
 
-### Simulated — and labelled as such in the UI
+### Simulated or unavailable — and labelled as such in the UI
 
-| Thing | Why | Label shown to the user |
+| Thing | Why | What the user sees |
 |---|---|---|
-| **`.xlsx` upload** | No XLSX parser is bundled | `SIMULATED` badge on the format list; a "Simulated import" notice on the validation panel |
-| **URL import** | Browser `fetch` to an arbitrary host is blocked by CORS | "Simulated. A browser fetch to an arbitrary host is blocked by CORS…" |
-| **CIS records** (meters, assemblies, permits, surveys) | No billing-system integration | Labelled "System of record" throughout; empty for imported/ad-hoc parcels |
+| **`.xlsx` upload** | No XLSX parser is bundled | **Refuses** with "Excel import is not yet supported — re-export as CSV". It no longer fabricates rows. |
+| **URL import** | Browser fetch to an arbitrary host is blocked by CORS | **Refuses** with "not yet supported". The URL is still validated first. |
+| **Street View** | `VITE_GOOGLE_MAPS_API_KEY` is unset in this build | The imagery strip states "Street View retrieval is not enabled for this environment". Supplying a key removes the message. |
+| **CIS records** (meters, assemblies, permits) | No billing-system integration | Labelled "System of record"; empty for imported/ad-hoc parcels |
 | **Consumption history** | No billing-system integration | Panel subtitle; empty state for unlinked accounts |
-| **Dashboard KPIs, work queue** | No analytics or scheduling backend | "Proof of Concept build · demo data" in the sidebar; per-tile tooltips |
-| **Completed determinations** | No persistence layer | Imagery reports as archived; the assessments are fabricated records in `data/demoAssessments.ts` |
+| **Seeded properties & determinations** | No persistence layer | `data/demoData.ts`, `data/demoAssessments.ts`. Imagery reports as archived. |
 | **Inspection history** | No system of record | Panel subtitle and doc note |
-
-> **One rule the demo data must obey.** Every risk tier shown on the dashboard, in the work queue and on a property badge is the value the **engine actually computes** from that property's stored assessment — not a hand-written label. They were hand-written once and four of the five disagreed with the app: the dashboard called a parcel CRITICAL and opening it showed MEDIUM. A risk tool whose dashboard contradicts its own risk model is worse than one with no dashboard. If you change `demoAssessments.ts` or the weights in `utils/risk.ts`, re-check the tiers in `demoData.ts` against what the gauge reports.
 
 ### Removed rather than labelled
 
-Two things were cut because a caption could not make them honest:
+Cut because no caption could make them honest:
 
-- **Detection bounding boxes.** Positions were generated from a hash of the image id — the model returns no coordinates at all. Drawing a rectangle around a patch of roof labelled "Tank 82%" asserts a localisation capability that does not exist, in the direction of overselling. Replaced with a detection panel stating what was reported across the image set, and a note explaining why no overlay is drawn. `utils/detectionBoxes.ts` is deleted.
-- **The "AI Accuracy 94.2%" KPI.** An invented figure in the largest type on the dashboard. Nothing in this system measures model accuracy. Replaced with "Assessments This Month", which is real programme reporting.
+- **The 50-metre `on_parcel` proximity band.** `classifyRelevance` returned a tier named `on_parcel` for anything within 50 m of the property's coordinate, gated the well rule, and graded the score 28/14/5 by distance. A well 40 m away — the neighbour's on any normal lot — scored HIGH. **Deleted from `utils/distance.ts`, not deprecated**, so it cannot be imported again. Replaced by real containment (§8.8).
+- **The "AI Detection Accuracy" card and its confusion-matrix table.** Both computed over `data/validationSet.ts`, a synthetic fixture whose header declares the rates it was authored to produce. A figure computed from invented adjudications is an invented figure with extra steps. **No replacement number is offered, from any source.** The dashboard now states that accuracy is not yet measured and what would be required to measure it. (An earlier "AI Accuracy 94.2%" literal was removed for the same reason; replacing it with a computation over a fixture repeated the mistake in a harder-to-spot form.)
+- **Six of eight AI-processing steps.** "Retrieving street-level imagery", "Running tank detection", "Generating risk assessment" and "Preparing report" were `setTimeout` dwells that did nothing. Only the two steps that actually await something remain.
+- **`PropertyRecord.imagery.{satellite,streetView,driveBy}`.** Seeded booleans that rendered "Available — not yet attached" about parcels the app knew nothing about.
+- **`simulatedRecordsFor()` in the import paths.** It fabricated rows and presented them as the user's data.
 
-**Important nuance on the samples:** the four public datasets are *fabricated data* but they are **not** a fabricated result. They are emitted as plain header/value records and pushed through the exact same parser and validator as an uploaded file. The warnings shown ("Duplicate Property IDs (3)", "Missing Coordinates (9)") are genuinely computed, not canned — the defects are seeded into the data on purpose so validation has something real to catch.
+**Important nuance on the samples:** the public datasets are *fabricated data* but not a fabricated *result*. They are pushed through the same parser and validator as an uploaded file, so the warnings shown are genuinely computed — the defects are seeded on purpose so validation has something real to catch.
 
 ---
 
@@ -116,7 +125,7 @@ npm run lint      # oxlint
 
 No test script exists.
 
-**Demo path that costs nothing:** Data Sources → load a public sample → validation → explorer → open a property. The billed GPT-4o call only fires on **Start AI Assessment**.
+**Demo path that costs nothing:** Data Sources → load a public sample → validation → explorer → open a property. The billed vision call only fires on **Start AI Assessment**. Esri aerial retrieval and the well/parcel lookups are free.
 
 ---
 
@@ -176,7 +185,19 @@ src/
 │  └─ demoDatasets.ts          Four generated public sample datasets
 │
 ├─ services/                   ← all four unchanged from the original POC
-│  ├─ openai.ts                GPT-4o vision call + defensive normalisation
+│  ├─ vision.ts                provider seam (bedrock default | openai)
+│  ├─ bedrock.ts               Claude Sonnet vision — two concurrent passes
+│  ├─ openai.ts                alternate vision provider
+│  ├─ visionMerge.ts           merges the street and aerial passes
+│  ├─ http.ts                  the one outbound HTTP seam: throttle, retry, timeout
+│  ├─ arcgis.ts                shared ArcGIS query layer (point + polygon)
+│  ├─ parcelDataset.ts         county assessor parcel boundaries
+│  ├─ wellFusion.ts            registry + parcel -> on-parcel determination
+│  ├─ imagery.ts               imagery seam (esri | google)
+│  ├─ esriImagery.ts           keyless aerial tile compositing
+│  ├─ googleImagery.ts         Street View + Static Maps
+│  ├─ assessmentRun.ts         headless per-parcel pipeline (batch)
+│  ├─ integrations.ts          CCS / KloudGin outbound handoff
 │  ├─ wellDataset.ts           Five government registry providers
 │  ├─ geocode.ts               Nominatim
 │  └─ exportAssessment.ts      JSON + CSV download
@@ -366,7 +387,30 @@ Palm Hollow scoring MEDIUM rather than CRITICAL is the "protection never adds ri
 
 ### 8.1 Programme Dashboard (`DashboardPage.tsx`) — labelled **Programme** in the sidebar
 
-The programme-manager view, not the inspector's. Four KPI cards (Total Assessments with sparkline, Pending Reviews, High Risk Properties, **Assessments This Month**), a compliance badge for overdue assembly tests, a Recent Assessments table with clickable rows, Risk Distribution bars, Well Registry Status, and an Asset Detection Breakdown keyed to programme outcomes (auxiliary supply indicated, unrecorded connections, tests overdue) rather than raw model hits. All figures are demo data.
+The programme-manager view, not the inspector's.
+
+**Every figure is computed** by `utils/dashboardStats.ts` from the loaded
+portfolio and the determinations filed this session. The page previously read
+`DASHBOARD_STATS` — thirty-odd module literals — while `DashboardPageProps` did
+not even receive `properties`, so importing a customer's dataset changed the work
+queue and left the dashboard reporting a different utility's numbers.
+
+Two rules follow from that:
+
+- **Anything the loaded data cannot support is absent, not estimated.** There are
+  no month-over-month deltas (the app holds no history), no average review time
+  and no inspector roster. An empty portfolio renders zeros or "No data", never a
+  placeholder figure.
+- **Detection tallies count what an inspector CONFIRMED**, not what the model
+  reported. An unreviewed finding is the model's claim, not the programme's.
+
+Cards: properties assessed, awaiting review, high risk open, determinations
+filed; scope split (residential / multi-residential / out of scope); average
+monthly billing; confirmed wells, multiple meters and tanks; code red, needs
+review, assessment progress. Plus a compliance badge for overdue assembly tests
+and a Recent Assessments table with clickable rows.
+
+**There is no accuracy card**, deliberately — see §1.
 
 ### 8.2 Global search (`GlobalSearch.tsx`)
 
@@ -432,15 +476,28 @@ names live in `.env.example`, where the person who can act on them is looking.
 
 ### 8.4 AI Processing (`AiProcessingPage.tsx`)
 
-Eight animated steps: Loading property → Checking public well registry → Downloading Google Street View → Running AI meter detection → Downloading Google Satellite → Running tank detection → Generating risk assessment → Preparing report.
+**Two steps, and both do real work:** Checking the public well registry →
+Analysing the attached imagery.
 
-**The animation is real.** The registry step awaits the live government query; the vision step awaits the actual call to the configured provider (Bedrock by default). Each step also honours a minimum dwell time so a fast response doesn't flash past unread — paced for a human, never fabricated.
+This screen used to show **eight** steps, six of which were `setTimeout` dwells
+with labels that claimed work. "Retrieving street-level imagery" fetched
+nothing, "Running tank detection" was an 800 ms pause over findings that had
+already returned, and "Generating risk assessment" and "Preparing report"
+described work that happens synchronously elsewhere. They are removed rather
+than reworded, because there is no honest label for a step that does nothing.
 
-Only the steps carrying `work` do anything. The vision model runs two passes — street-level for meters and assemblies, aerial for tanks and wells — but they are issued concurrently inside the one awaited step, so both results arrive together. "Running tank detection" reads the aerial pass's returned findings; it is labelled as analysis of them, not as a second inference.
+The registry step awaits the live government query **and** the on-parcel
+determination (§8.8). The vision step awaits the actual provider call. It is
+deliberately **one row** even though two passes run, because they are issued
+concurrently and land together — splitting them across two rows that each
+claimed live inference is exactly the misrepresentation being removed.
+
+`dwell` survives, but only as a minimum on-screen time for a step that is
+genuinely running, never as a substitute for one.
 
 - A registry failure is **non-fatal**: marked `Skipped`, the run continues.
 - A vision failure **halts** the run and offers Retry — there is no assessment without it.
-- A `runningRef` guard stops React StrictMode's double-effect from firing the billed call twice.
+- An attempt-keyed guard stops React StrictMode's double-effect from firing the billed call twice.
 
 ### 8.5 Assessment Review (`AssessmentPage.tsx`)
 
@@ -487,6 +544,74 @@ The model-notes and inspector-note fields use `field-sizing: content` (capped at
 **Customer Notice** — the customer-facing letter. Plain language, states what is required of them, references the account and parcel, and lists the matters to verify. It deliberately **never mentions the AI**: the utility is making the determination and the utility is accountable for it. Content branches on risk tier, and a LOW outcome instead reminds the customer to notify the utility if they later install a well, irrigation, or pool.
 
 `Generate PDF` calls `window.print()` against a print stylesheet that re-grounds the dark theme to white. `Export JSON` and `Export CSV` call the original export service — CSV now carries `decision_reason` and `decided_by` columns appended at the end, so anything parsing by position keeps working.
+
+---
+
+**Review gate.** An unreviewed determination cannot be exported or transmitted.
+`utils/reviewGate.ts` requires a decision on every category the imagery actually
+analysed; a category no pass examined does not block, because demanding a
+decision on evidence nobody has is the opposite of what this protects.
+
+It is enforced by **throwing** inside `exportAssessment` and `integrations`, not
+only by disabling the buttons — a disabled control is a courtesy, a throw is a
+guarantee. The controls are disabled too, and each states the reason. Batch
+results, which are filed with `emptyReviews()`, are blocked by construction.
+
+### 8.8 On-parcel well determination — the client's second requirement
+
+The requirement is **"is there a registered well ON this property?"** A well on a
+neighbouring parcel is explicitly not a finding. The build previously answered a
+different question and used the right words for it; see §1, *Removed rather than
+labelled*.
+
+**Resolution order** (`services/wellFusion.ts`):
+
+1. **Parcel identifier match.** CA OSWCR publishes `APN`, BC GWELLS publishes
+   `legal_pid`. An exact match against the property's own parcel number is the
+   strongest answer available — it is the authority naming the parcel — and it
+   never reads the coordinate, so it is not subject to the accuracy gate below.
+2. **Geometry.** Point-in-polygon against a live assessor boundary, with a margin
+   sized to the coordinate's accuracy class.
+3. **Undetermined.** Neither was possible.
+
+**Accuracy class gates the geometry test** (`types/wellDetermination.ts`). Each
+provider declares one, and it is **required** — a new provider without it is a
+compile error.
+
+| Provider | Class | Can it answer requirement 2? |
+|---|---|---|
+| NY DEC | `parcel_scale` | Yes — geometry. The tightest buffer (15 m). |
+| BC GWELLS | `driller_report` | Yes — geometry (50 m buffer) **and** `legal_pid`. Per-record `coordinate_acquisition_code` may downgrade. |
+| Ontario WWIS | `driller_report` | Geometry only, and no Ontario parcel source is configured — so currently `undetermined`. |
+| CA OSWCR | `section_scale` | **Not by coordinate** — records sit at PLSS section centroids, up to a mile out. Yes by `APN`. |
+| SFWMD | `section_scale` | **No.** No positional accuracy and no parcel identifier published. |
+
+A `section_scale` coordinate does not get a containment result that is then
+caveated — the test is **refused**. This is enforced in the type system:
+`testContainment` takes `GeometricAccuracyClass`, which excludes `section_scale`,
+so passing one is a compile error and the only route through is the
+`supportsGeometry()` guard.
+
+**Five states**, and `ambiguous` / `undetermined` are first class — they route to
+inspector review and are **never** collapsed to a boolean anywhere downstream:
+
+```
+on_parcel_by_apn  registry names this parcel; coordinate unused
+on_parcel         inside the polygon, beyond the buffer
+ambiguous         within the buffer of the boundary — needs review
+off_parcel        outside, beyond the buffer
+undetermined      no boundary available, or the coordinate is too coarse
+```
+
+**Distance contributes nothing to the score.** Containment fires the trigger or
+it does not. Confidence derives from the resolution method and the accuracy
+class, not from metres.
+
+> **Note on real-world behaviour.** In a sample of ~50 live NY DEC wells across
+> six counties, roughly **half** landed within 15 m of a parcel boundary and so
+> resolve as `ambiguous`. That is the honest answer given coordinate
+> uncertainty, but it means a real run routes substantial work to review. The
+> buffer is configurable per accuracy class.
 
 ---
 
@@ -599,19 +724,29 @@ Builds the narrative from the findings on screen. **Not a second AI call** — s
 
 It also folds in the reconciliation result ("Imagery indicates 2 metered services against 1 on file — an unrecorded connection that should be surveyed") and the consumption signal, because those statements are more useful to an inspector than "the model saw a meter".
 
-> **`utils/detectionBoxes.ts` was deleted.** It generated bounding-box geometry from a hash of the image id. The model returns no coordinates, so no box position was ever real. See §1, *Removed rather than labelled*.
+> **`utils/detectionBoxes.ts` was deleted.** It generated bounding-box geometry from a *hash of the image id* — no box position was ever real. Regions ARE drawn today, but only the ones the vision model itself returns, and every one is captioned **estimated**: this model localises far less reliably than it classifies, and a tight rectangle implies a precision the coordinates do not carry. See §1.
 
 ### `utils/datasetImport.ts`
 
 `parseDelimited()` (quoted fields, escaped quotes, embedded newlines, comma/semicolon/tab sniffing), `parseJsonRows()` (bare arrays, or GeoJSON/ArcGIS-style wrappers), `mapColumns()`, `buildRows()`, `validate()`, `buildDataset()`.
 
-### `utils/confidence.ts` & `utils/distance.ts`
+### `utils/distance.ts`
 
-`HIGH_CONFIDENCE = 0.7`, shared by the KPI tile and the pip boundary so they can never disagree. `confidenceToStrength()` returns `null` for `≤ 0`, meaning *not scored* rather than "very weak". The top bucket reads "Very strong evidence", not "Certain" — an uncalibrated self-report from a vision model does not earn that word.
+`formatDistance()` and `osmPointUrl()` only — presentation, deciding nothing.
 
-`classifyRelevance()`: ≤50 m on parcel · ≤300 m nearby · beyond that distant. `formatDistance()` renders dual metric/imperial.
+`classifyRelevance()` and the `RELEVANCE_*` maps **were deleted from this file**,
+not deprecated, so they cannot be imported again. They returned a tier named
+`on_parcel` for anything within 50 m of the property's coordinate and were the
+basis of the well rule, the score grading and the registry table caption. See
+§1 and §8.8.
 
----
+### `utils/containment.ts` & `utils/geoProjection.ts`
+
+Point-in-polygon (`point-in-polygon-hao`, exact predicates so the on-edge case is
+deterministic) and Esri-ring conversion (`@terraformer/arcgis`, which handles
+winding order and hole grouping). Boundary distance is hand-rolled in a local
+equirectangular frame — sub-centimetre under 1 km, and no winding subtleties.
+
 
 ## 12. Component catalogue
 
@@ -710,30 +845,38 @@ Three fixes during the theming work were driven by these measurements rather tha
 ## 14. Limitations
 
 **Architecture**
-- No backend or database. Refresh loses everything, including the dataset library — the sole exception is the light/dark preference, which is kept in `localStorage` under `pc-theme` (§13).
-- No routing (no deep links, no back button), no authentication, no multi-user.
-- One assessment in flight at a time.
-- No automated tests and no test tooling.
+- No backend or database. Refresh loses everything, including the dataset library and any batch run — the sole exception is the light/dark preference in `localStorage` under `pc-theme` (§13).
+- Hash-based stage routing only: no deep link to a parcel, no authentication, no multi-user, no tenant scoping.
+- Several parcels can now be assessed concurrently (`utils/concurrency.ts`), but the interactive path still holds exactly one assessment and `activePropertyIdRef` deliberately discards any result that lands after a different parcel is opened.
+- No automated test runner. Verification is `tsc -b`, `oxlint`, `vite build`, plus Playwright suites driven against the dev server.
 
 **Security**
-- **`dangerouslyAllowBrowser: true` exposes the vision provider's credentials to every client.** They are read from `.env` rather than source literals, so they are gitignored and swappable per environment — but Vite still inlines them into the built bundle at compile time, where anyone can read them out of DevTools. Moving the call behind a backend proxy is the only actual fix. Do not host this build publicly, and keep a spend cap on the key.
-- **With `VITE_AI_PROVIDER=bedrock` the exposure is larger, not equal.** An OpenAI key buys inference on one account; an AWS key pair is account-scoped. Scope the IAM user to `bedrock:InvokeModel` on the single model (§4 and `aws/README.md`), rotate on any exposure, and prefer a Cognito Identity Pool (short-lived, scoped credentials) or a backend proxy over static keys.
-- **Two keys are known to have been exposed and both must be rotated.** One was hardcoded in `services/openai.ts` and is committed to git history (`58f29ca`) — removing it from the working tree does not remove it from history; the other is the current `.env` value, which is compiled into every `dist/` build produced so far.
-- `index.html` loads its favicon from a remote LinkedIn CDN URL rather than the local `public/favicon.svg`.
+- **`dangerouslyAllowBrowser: true` exposes the vision provider's credentials to every client.** They are read from `.env` rather than source literals, so they are gitignored and swappable — but Vite inlines them into the built bundle, where anyone can read them out of DevTools. A backend proxy is the only actual fix. Do not host this build publicly, and keep a spend cap on the key.
+- **With `VITE_AI_PROVIDER=bedrock` the exposure is larger, not equal.** An OpenAI key buys inference on one account; an AWS key pair is account-scoped. Scope the IAM user to `bedrock:InvokeModel` on the single model (§4), rotate on any exposure, and prefer a Cognito Identity Pool or a backend proxy over static keys.
+- **Two keys are known to have been exposed and both must be rotated.** One was hardcoded in `services/openai.ts` and is in git history (`58f29ca`); the other is the current `.env` value, compiled into every `dist/` build produced so far.
 
 **Data**
-- Nominatim's public endpoint is rate-limited (~1 req/sec).
-- Registries cap at 25 records over a fixed ~1 mile radius; the radius is a parameter but nothing in the UI sets it.
-- Registry coverage is five jurisdictions only.
-- Registry corroboration applies to the `wells` category alone.
+- Nominatim is rate-limited to ~1 req/sec and is hard-serialised in `http.ts`. It is **not** on the batch path — imported rows must already carry coordinates.
+- Registries cap at 25 records over a ~1 mile radius. The cap is configurable (`setWellRecordLimit`) and truncation always reads "at least N", but no UI sets either.
+- **BC's search area differs from the other four.** GWELLS has no radius parameter, so it is queried by bounding box — a square whose corners reach ~1.41 miles, roughly 27% more area. Recommended fix is to keep the bbox as the fetch and post-filter by haversine; not done, because it changes BC recall and deserves its own before/after.
+- Registry coverage is five jurisdictions; **parcel** coverage is one (NY, 38 of 62 counties).
 - Model confidence is an uncalibrated self-report, surfaced as evidence strength rather than probability.
 
 **Functional**
-- Findings can't be attributed to individual images — all images go in one request.
-- Images are held in memory as base64 data URLs; no compression or size limit.
-- Detection box positions are illustrative (§1).
-- `.xlsx` and URL imports are simulated (§1).
-- Notifications and Settings in the header are intentionally inert.
+- **Accuracy is not measured.** There is no ground truth and no number anywhere in the product. `data/validationSet.ts` is a synthetic fixture with no consumers; anything derived from it is invented. Establishing a real figure needs field-validated determinations, and per-detector precision and recall rather than a blended rate.
+- **Vision findings are not attributed to a parcel.** A 640 px frame at residential lot sizes contains three to five properties, and the model is given no boundary. A tank between two houses is scored against whichever property is being assessed. This is the largest remaining correctness gap.
+- **The duplex vault case is unhandled.** The prompt asks the model to count "distinct meters"; on a single sidewalk vault containing a row of registers it returns 1, and the multiple-meter rule does not fire. The class definition is pending client confirmation.
+- Both vision SDKs bypass `services/http.ts`, so model calls are unthrottled and unretried by us. At batch scale this is the binding constraint.
+- Building form (unit count, front doors, garage bays) is not used as a corroborating meter signal.
+- `.xlsx` and URL imports refuse rather than importing (§1).
+- Street View is unavailable unless `VITE_GOOGLE_MAPS_API_KEY` is set.
+- Dataset import runs on the main thread at ~4–5× file size peak, capped at 50 MB.
+- Backflow assemblies are implemented as a full fourth detection category but are **absent from the client's written five requirements** — scope is unconfirmed in both directions.
+- Well status (`active` / `decommissioned` / `destroyed`) is carried and displayed but drives **no** risk logic; the status filter defaults to accept-all, pending a client decision.
+- Header platform chrome (organisation, language, notifications, settings) is inert and disabled.
+
+**Configuration**
+- Buffers, accuracy classes, jurisdiction bindings, record limit and status filter are configurable in code, but there is no tenant override layer, no schema validation, and no config hash stored on a determination.
 
 ---
 
@@ -755,7 +898,7 @@ Three fixes during the theming work were driven by these measurements rather tha
 | **services** | | |
 | `services/wellDataset.ts` | 274 | Five registry providers |
 | `services/exportAssessment.ts` | 111 | JSON + CSV export |
-| `services/openai.ts` | 87 | GPT-4o vision |
+| `services/openai.ts` | 87 | Alternate vision provider |
 | `services/geocode.ts` | 69 | Nominatim |
 | **utils** | | |
 | `utils/risk.ts` | 338 | Risk engine (8 factors + mitigations) |
