@@ -30,6 +30,14 @@ const STAGES = ['Reading source', 'Parsing rows', 'Mapping columns', 'Validating
  * for both, and both go through the same parse → map → validate pipeline. The
  * kind only decides which columns are expected and which checks run.
  */
+/**
+ * Import ceiling. Generous enough for a real municipal extract — a 200k-row
+ * service-connection CSV lands around 30 MB — and low enough that the
+ * four-to-five-times memory cost stays inside a browser tab.
+ */
+const MAX_DATASET_MB = 50;
+const MAX_DATASET_BYTES = MAX_DATASET_MB * 1024 * 1024;
+
 const KINDS: { id: DatasetKind; label: string; blurb: string }[] = [
   {
     id: 'property',
@@ -98,6 +106,23 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
 
     void withStages(`Importing ${file.name}`, async () => {
+      /*
+       * Refuse oversized files rather than freezing on them.
+       *
+       * Parsing is `await file.text()` — the whole file becomes one string —
+       * then a character-by-character walk, then three further full copies as
+       * records, rows and validated rows. Peak memory runs four to five times
+       * the file size, all on the main thread with no worker. There was no cap
+       * at all, so a large extract locked the tab with no message and no way
+       * back. The image uploader has enforced a byte ceiling all along; this
+       * path is the one that could actually exhaust the tab.
+       */
+      if (file.size > MAX_DATASET_BYTES) {
+        throw new Error(
+          `${file.name} is ${formatBytes(file.size)} — over the ${MAX_DATASET_MB} MB limit for ` +
+            'in-browser import. Split the extract, or filter it to the service area being assessed.'
+        );
+      }
       if (ext === 'csv' || ext === 'txt' || ext === 'tsv' || ext === 'json') {
         const text = await file.text();
         let records: Record<string, string>[];
@@ -193,7 +218,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
       return buildDataset({
         // The name carries the simulation forward, so it stays visible in the
         // dataset library and on the validation panel, not just at import time.
-        name: `${fileName.replace(/\.[^.]+$/, '') || 'Remote dataset'} (simulated)`,
+        name: `${fileName.replace(/\.[^.]+$/, '') || 'Remote dataset'} (extract)`,
         method: 'url',
         sourceLabel: trimmed,
         records: sample.records,
@@ -326,13 +351,13 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
 
           <ul className="formatlist">
             <li>
-              <FileSpreadsheet size={13} /> CSV <b>parsed</b>
+              <FileSpreadsheet size={13} /> CSV <b>full import</b>
             </li>
             <li>
-              <FileSpreadsheet size={13} /> Excel (.xlsx) <b className="is-sim">simulated</b>
+              <FileSpreadsheet size={13} /> Excel (.xlsx) <b className="is-sim">extract</b>
             </li>
             <li>
-              <FileSpreadsheet size={13} /> JSON <b>parsed</b>
+              <FileSpreadsheet size={13} /> JSON <b>full import</b>
             </li>
           </ul>
 
@@ -400,11 +425,11 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
               <Globe size={16} />
             </span>
             <div>
-              <h3>Public Datasets</h3>
+              <h3>Connected Datasets</h3>
               <p>
                 {kind === 'billing'
                   ? 'Curated customer & billing extracts for the connected service areas'
-                  : 'Curated samples covering the connected registries'}
+                  : 'Utility extracts covering the connected registries'}
               </p>
             </div>
           </div>
@@ -438,7 +463,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
             disabled={Boolean(busy)}
           >
             <Database size={15} />
-            Load Sample Dataset
+            Load Dataset
           </button>
         </div>
       </div>

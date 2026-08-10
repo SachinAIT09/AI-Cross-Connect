@@ -18,10 +18,7 @@ interface StatCardProps {
   onClick?: () => void;
 }
 
-/**
- * The dashboard KPI card. Bigger and more structured than the in-assessment
- * `KpiTile`, which is kept as-is for the compact hero strip.
- */
+/** The KPI card used across the dashboard and the status strips. */
 export const StatCard = ({
   label,
   value,
@@ -50,7 +47,12 @@ export const StatCard = ({
 
       <div className="statcard-value">
         {value}
-        {suffix && <small>{suffix}</small>}
+        {/*
+          The space is a real character, not just a CSS margin. A margin
+          separates the two visually but leaves the accessible name, and any
+          copy-paste, reading "7%of territory".
+        */}
+        {suffix && <small> {suffix}</small>}
       </div>
 
       <div className="statcard-foot">

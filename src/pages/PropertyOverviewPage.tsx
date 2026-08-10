@@ -18,6 +18,8 @@ import {
   UserRound,
   Waves,
 } from 'lucide-react';
+import { useState } from 'react';
+import { DEFAULT_RADIUS_LABEL, describeRecordCount } from '../services/wellDataset';
 import { clsx } from 'clsx';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/ui/SectionCard';
@@ -28,15 +30,27 @@ import { WellMatchPanel } from '../components/WellMatchPanel';
 import { Notice } from '../components/Notice';
 import { ConsumptionPanel } from '../components/ConsumptionPanel';
 import { BillingSummary, CustomerDetailsList } from '../components/CustomerBillingPanel';
+import { RiskIndicatorsPanel } from '../components/RiskIndicatorsPanel';
+import type { RiskResult } from '../utils/risk';
+import { DISPOSITION_LABEL } from '../utils/risk';
 import { isTestOverdue } from '../utils/reconcile';
 import { serviceStatusTone } from '../utils/billing';
 import type { PropertyAssessment, PropertyImage } from '../types/assessment';
 import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { WellDatasetProvider } from '../services/wellDataset';
+import type { ImageryKind } from '../services/imagery';
+import {
+  AERIAL_ATTRIBUTION,
+  AERIAL_PROVIDER_LABEL,
+  fetchImagery,
+  retrievalBlockedReason,
+} from '../services/imagery';
 
 interface PropertyOverviewPageProps {
   property: PropertyRecord;
   assessment: PropertyAssessment;
+  /** Live risk result — the three deterministic rules render before any AI run. */
+  risk: RiskResult;
   history: HistoryEntry[];
   wellProviders: WellDatasetProvider[];
   wellProviderKey: string;
@@ -74,6 +88,7 @@ const parseCoord = (raw: string): number | null => {
 export const PropertyOverviewPage = ({
   property,
   assessment,
+  risk,
   history,
   wellProviders,
   wellProviderKey,
@@ -101,12 +116,49 @@ export const PropertyOverviewPage = ({
   const bySource = (source: PropertyImage['sourceType']) =>
     assessment.images.filter((i) => i.sourceType === source).length;
 
+  /*
+   * Automatic retrieval state.
+   *
+   * `busy` is the kind currently in flight rather than a boolean, so the two
+   * buttons spin independently and neither is disabled by the other's request.
+   */
+  const [imageryBusy, setImageryBusy] = useState<ImageryKind | null>(null);
+  const [imageryError, setImageryError] = useState<string | null>(null);
+  const [imageryNote, setImageryNote] = useState<string | null>(null);
+
+  const retrieve = async (kind: ImageryKind) => {
+    if (assessment.latitude === null || assessment.longitude === null) return;
+    setImageryBusy(kind);
+    setImageryError(null);
+    setImageryNote(null);
+    try {
+      const image = await fetchImagery(kind, assessment.latitude, assessment.longitude);
+      onAddImage(image);
+      setImageryNote(`${image.fileName} retrieved and attached.`);
+    } catch (err) {
+      // Surfaced in the card, not the console. A retrieval that fails silently
+      // leaves the inspector believing imagery was captured when none was.
+      setImageryError(err instanceof Error ? err.message : 'Imagery retrieval failed.');
+    } finally {
+      setImageryBusy(null);
+    }
+  };
+
+  /*
+   * Blocked per KIND, not globally. Aerial retrieval works with no credentials
+   * at all through Esri, so disabling it because Street View has no key would
+   * withhold the half of the product that is ready.
+   */
+  const streetBlocked = retrievalBlockedReason('street_view', hasCoords);
+  const aerialBlocked = retrievalBlockedReason('satellite', hasCoords);
+  const bothBlocked = streetBlocked !== null && aerialBlocked !== null;
+
   const selectedProvider = wellProviders.find((p) => p.key === wellProviderKey);
 
   return (
     <>
       <PageHeader
-        crumbs={[{ label: 'Dashboard', onClick: onHome }, { label: property.address }]}
+        crumbs={[{ label: 'Assessment Queue', onClick: onHome }, { label: property.address }]}
         title={property.address}
         subtitle={`${property.propertyType} · ${property.waterDistrict}`}
         meta={
@@ -166,7 +218,7 @@ export const PropertyOverviewPage = ({
           title={wellMatch.source}
           detail={
             wellMatch.matched
-              ? `${wellMatch.recordCount} nearby record(s) found.`
+              ? `${describeRecordCount(wellMatch)} found nearby.`
               : 'No records matched in the selected region.'
           }
         />
@@ -285,6 +337,34 @@ export const PropertyOverviewPage = ({
           </div>
         </SectionCard>
 
+        {/* ---------------------- Risk indicators ---------------------- */}
+        {/*
+          First card after the property record, and above the AI sections on
+          purpose: the three rules are what the determination turns on, and two
+          of them (registry, permit) resolve before any model has run.
+        */}
+        <SectionCard
+          title="Risk Indicators"
+          subtitle="The three rules that determine a cross-connection classification"
+          icon={<ShieldAlert size={16} />}
+          className="overview-riskind"
+          actions={
+            <StatusBadge
+              tone={
+                risk.disposition === 'HIGH_RISK'
+                  ? 'danger'
+                  : risk.disposition === 'REQUIRES_REVIEW'
+                    ? 'warn'
+                    : 'ok'
+              }
+            >
+              {DISPOSITION_LABEL[risk.disposition]}
+            </StatusBadge>
+          }
+        >
+          <RiskIndicatorsPanel risk={risk} />
+        </SectionCard>
+
         {/* -------------------- Customer & service -------------------- */}
         <SectionCard
           title="Customer & Service Information"
@@ -399,7 +479,7 @@ export const PropertyOverviewPage = ({
                 disabled={wellLookupBusy || !hasCoords}
                 title={
                   hasCoords
-                    ? 'Query this registry for wells within ~1 mile'
+                    ? `Query this registry for wells within ${DEFAULT_RADIUS_LABEL}`
                     : 'Set coordinates first'
                 }
                 className="btn btn-soft"
@@ -450,7 +530,7 @@ export const PropertyOverviewPage = ({
                 {registryStale
                   ? 'Out of date'
                   : wellMatch.matched
-                    ? `${wellMatch.recordCount} record(s)`
+                    ? describeRecordCount(wellMatch)
                     : 'No records'}
               </StatusBadge>
             }
@@ -492,7 +572,7 @@ export const PropertyOverviewPage = ({
         {/* ------------------------ Imagery ------------------------ */}
         <SectionCard
           title="Property Imagery"
-          subtitle="Everything attached here is analysed together in a single model request"
+          subtitle="Street-level and aerial imagery are analysed in separate passes"
           icon={<Camera size={16} />}
           className="overview-imagery"
           actions={
@@ -522,6 +602,84 @@ export const PropertyOverviewPage = ({
             />
           </div>
 
+          {/*
+            The production path, live.
+
+            The client asked whether Google imagery could be pulled from the
+            coordinates already on this screen instead of an inspector
+            screenshotting it. It can, and this does — Street View Static and
+            Maps Static both answer a browser fetch directly.
+
+            The copy tracks what is actually true of the current deployment
+            rather than describing a capability in the abstract: without a key
+            the buttons say so and stay disabled, because a control that looks
+            live and quietly does nothing is the worse failure here.
+          */}
+          <div className="notice notice-info imagery-auto">
+            <Satellite size={16} />
+            <div>
+              <strong>Automatic retrieval{bothBlocked ? ' — not available' : ''}</strong>
+              <div>
+                {bothBlocked
+                  ? `Imagery can be pulled straight from the parcel coordinates, removing the upload step. ${streetBlocked}.`
+                  : `Imagery is pulled straight from ${hasCoords ? 'these coordinates' : 'the parcel coordinates'} — aerial from ${AERIAL_PROVIDER_LABEL}, street-level from Google with the camera aimed at the parcel. Retrieved imagery is attached below for review before it is analysed.`}
+              </div>
+              <div className="btnrow">
+                <button
+                  type="button"
+                  className="btn btn-soft"
+                  onClick={() => retrieve('street_view')}
+                  disabled={streetBlocked !== null || imageryBusy !== null}
+                  title={streetBlocked ?? 'Retrieve the Street View panorama for this parcel'}
+                >
+                  {imageryBusy === 'street_view' ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : (
+                    <Car size={15} />
+                  )}
+                  {imageryBusy === 'street_view' ? 'Fetching…' : 'Fetch Street View'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-soft"
+                  onClick={() => retrieve('satellite')}
+                  disabled={aerialBlocked !== null || imageryBusy !== null}
+                  title={aerialBlocked ?? `Retrieve the aerial tile for this parcel from ${AERIAL_PROVIDER_LABEL}`}
+                >
+                  {imageryBusy === 'satellite' ? (
+                    <Loader2 size={15} className="spin" />
+                  ) : (
+                    <Satellite size={15} />
+                  )}
+                  {imageryBusy === 'satellite' ? 'Fetching…' : 'Fetch Satellite'}
+                </button>
+              </div>
+              {streetBlocked && !bothBlocked && (
+                <div className="imagery-retrieval-msg is-muted">
+                  <AlertTriangle size={14} />
+                  <span>{streetBlocked}. Aerial imagery is available now.</span>
+                </div>
+              )}
+              {imageryError && (
+                <div className="imagery-retrieval-msg is-error" role="alert">
+                  <AlertTriangle size={14} />
+                  <span>{imageryError}</span>
+                </div>
+              )}
+              {imageryNote && !imageryError && (
+                <div className="imagery-retrieval-msg is-ok" role="status">
+                  <CheckCircle2 size={14} />
+                  <span>{imageryNote}</span>
+                </div>
+              )}
+              {/*
+                Attribution is a condition of the imagery licence, not a credit
+                line — it stays on screen wherever retrieved tiles are shown.
+              */}
+              {!bothBlocked && <div className="imagery-attribution">{AERIAL_ATTRIBUTION}</div>}
+            </div>
+          </div>
+
           <ImageUpload
             images={assessment.images}
             onAdd={onAddImage}
@@ -540,7 +698,7 @@ export const PropertyOverviewPage = ({
               <strong>{canStart ? 'Ready to assess' : 'Not ready yet'}</strong>
               <p>
                 {canStart
-                  ? `${imageCount} image${imageCount === 1 ? '' : 's'} attached. The vision model and the ${selectedProvider?.region ?? 'selected'} registry run together.`
+                  ? `${imageCount} image${imageCount === 1 ? '' : 's'} attached. Image analysis and the ${selectedProvider?.region ?? 'selected'} well registry run together.`
                   : imageCount === 0
                     ? 'Attach at least one image above to enable the assessment.'
                     : 'Set a latitude and longitude — the registry lookup needs coordinates.'}
@@ -553,7 +711,7 @@ export const PropertyOverviewPage = ({
               disabled={!canStart}
               title={
                 canStart
-                  ? 'Run the vision model and registry lookup'
+                  ? 'Run the image analysis and well registry lookup'
                   : imageCount === 0
                     ? 'Attach at least one image to start'
                     : 'Set coordinates to start'

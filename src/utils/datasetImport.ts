@@ -773,7 +773,24 @@ export function buildDataset(input: {
   kind?: DatasetKind;
 }): Dataset {
   const kind = input.kind ?? 'property';
-  const headers = input.records.length > 0 ? Object.keys(input.records[0]) : [];
+  /*
+   * Headers are the UNION across every row, not the keys of the first one.
+   *
+   * `parseDelimited` emits uniform rows, so this never bit a CSV. `parseJsonRows`
+   * does not: a JSON extract whose first object happens to omit a field — a
+   * blank `wellIdentifier`, an absent `meterSize` — dropped that column for the
+   * entire dataset. Every later row's value for it was discarded silently, and
+   * the column never appeared for mapping, so nothing on screen said so.
+   */
+  const headers: string[] = [];
+  const seen = new Set<string>();
+  for (const record of input.records) {
+    for (const key of Object.keys(record)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      headers.push(key);
+    }
+  }
   const mapping = mapColumns(headers);
   const built = buildRows(input.records, mapping);
   const { checks, status, rows } = validate(built, mapping, headers, kind);

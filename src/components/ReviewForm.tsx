@@ -1,10 +1,7 @@
 import { Bot, ClipboardCheck, MapPinned, Receipt, UserCheck } from 'lucide-react';
 import type {
-  AssessmentFindings,
   Decision,
-  Detection,
   FindingCategory,
-  ImageSourceType,
   PropertyAssessment,
 } from '../types/assessment';
 import { isReviewStale } from '../types/assessment';
@@ -20,7 +17,6 @@ interface ReviewFormProps {
   cis: CisRecord;
   customer: CustomerAccount;
   billing: BillingRecord;
-  onUpdateFindings: (findings: AssessmentFindings) => void;
   onDecideCategory: (category: FindingCategory, status: Decision, reasonCode: string | null) => void;
   onUndoCategory: (category: FindingCategory) => void;
   onReviewNoteChange: (category: FindingCategory, note: string) => void;
@@ -41,21 +37,11 @@ export const ReviewForm = ({
   cis,
   customer,
   billing,
-  onUpdateFindings,
   onDecideCategory,
   onUndoCategory,
   onReviewNoteChange,
 }: ReviewFormProps) => {
   const findings = assessment.aiFindings;
-
-  const updateCategory = (category: FindingCategory, next: Detection & { count?: number }) => {
-    if (!findings) return;
-    onUpdateFindings({ ...findings, [category]: next } as AssessmentFindings);
-  };
-
-  const imageSourceTypes = [
-    ...new Set(assessment.images.map((img) => img.sourceType)),
-  ] as ImageSourceType[];
 
   const nearestWellRecord = assessment.wellMatch?.records.find(
     (r) => r.distanceMeters !== undefined
@@ -183,10 +169,6 @@ export const ReviewForm = ({
             </dl>
           </section>
         </div>
-        <p className="scard-note">
-          Reference only. Billing is not evidence of a cross-connection and does not contribute to the
-          risk score.
-        </p>
       </details>
 
       <div className="review-legend">
@@ -211,11 +193,9 @@ export const ReviewForm = ({
             category={category}
             detection={findings[category]}
             review={assessment.reviews[category]}
-            imageSourceTypes={imageSourceTypes}
             recordsTag={category === 'wells' ? wellsRecordsTag : null}
             stale={isReviewStale(assessment.reviews[category], findings[category])}
             reconciliation={reconciliationFor(category)}
-            onChange={(next) => updateCategory(category, next)}
             onDecide={(status, reasonCode) => onDecideCategory(category, status, reasonCode)}
             onUndo={() => onUndoCategory(category)}
             onNoteChange={(note) => onReviewNoteChange(category, note)}

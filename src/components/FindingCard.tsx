@@ -1,5 +1,5 @@
 import { clsx } from 'clsx';
-import { AlertTriangle, Bot, Check, Database, MapPinned, RotateCcw, X } from 'lucide-react';
+import { AlertTriangle, Check, Database, MapPinned, RotateCcw, X } from 'lucide-react';
 import type {
   CategoryReview,
   Decision,
@@ -14,7 +14,8 @@ import { Pill } from './Pill';
 import { StrengthMeter } from './StrengthMeter';
 import { Tag } from './Tag';
 
-type EditableDetection = Detection & { count?: number };
+/** Meters carry a count; every other category does not. Read-only either way. */
+type ReportedDetection = Detection & { count?: number };
 
 const SOURCE_TAG_LABELS: Record<ImageSourceType, string> = {
   satellite: 'Aerial photo',
@@ -24,20 +25,21 @@ const SOURCE_TAG_LABELS: Record<ImageSourceType, string> = {
 
 interface FindingCardProps {
   category: FindingCategory;
-  detection: EditableDetection;
+  detection: ReportedDetection;
   review: CategoryReview;
-  imageSourceTypes: ImageSourceType[];
   recordsTag: string | null;
   stale: boolean;
   /** System-of-record comparison. Only meters and assemblies have one. */
   reconciliation: Reconciliation | null;
-  onChange: (next: EditableDetection) => void;
   onDecide: (status: Decision, reasonCode: string | null) => void;
   onUndo: () => void;
   onNoteChange: (note: string) => void;
 }
 
 function markFor(detection: Detection): { cls: string; glyph: string } {
+  // An unexamined category is a question, not a clean negative — it must not
+  // share the em-dash that means "looked, found nothing".
+  if (!detection.analysed) return { cls: 'unknown', glyph: '?' };
   if (detection.detected && detection.confidence >= HIGH_CONFIDENCE) {
     return { cls: 'alert', glyph: '!' };
   }
@@ -46,6 +48,12 @@ function markFor(detection: Detection): { cls: string; glyph: string } {
 }
 
 function recommendation(detection: Detection): string {
+  /*
+   * "Not present in supplied imagery" was returned for categories where no
+   * imagery capable of answering them had been supplied at all — a fabricated
+   * negative on the screen where the inspector signs off.
+   */
+  if (!detection.analysed) return 'Not analysed — no imagery of this kind supplied';
   if (!detection.detected) return 'Not present in supplied imagery';
   return detection.confidence >= HIGH_CONFIDENCE
     ? 'Present — confirm on site'
@@ -53,24 +61,32 @@ function recommendation(detection: Detection): string {
 }
 
 /**
- * One assessment category, split into two clearly separated halves: what the
- * model asserted (blue) and what the specialist determined (green / red /
- * amber). The split keeps each claim attributable to whoever made it.
+ * One assessment category, as a single decision row.
  *
- * For meters and backflow assemblies a third element appears: the system of
- * record. Those are utility assets the CIS already tracks, so the model is a
- * second observer rather than the source of truth, and the useful output is
- * whether the two agree.
+ * This was previously two side-by-side panes — the assessment on the left, the
+ * inspector on the right — each about 230px wide on a full-size screen. Every
+ * verdict wrapped onto two lines, the note field was one row tall behind a
+ * scrollbar, and only two of the four categories fitted on screen, so a
+ * routine four-category review meant constant scrolling.
+ *
+ * It now reads top to bottom in the order the work happens: what was found,
+ * what the system of record says, what you decide, and why. The decision is
+ * the only interactive element until one is made, which is what makes the row
+ * scannable — an inspector with nothing to change should be able to see all
+ * four categories and act without reading a form.
+ *
+ * For meters and backflow assemblies the system of record appears too. Those
+ * are utility assets the CIS already tracks, so the assessment is a second
+ * observer rather than the source of truth, and the useful output is whether
+ * the two agree.
  */
 export const FindingCard = ({
   category,
   detection,
   review,
-  imageSourceTypes,
   recordsTag,
   stale,
   reconciliation,
-  onChange,
   onDecide,
   onUndo,
   onNoteChange,
@@ -100,11 +116,19 @@ export const FindingCard = ({
         <div className="fcard-titles">
           <h3 className="fcard-title">{CATEGORY_LABELS[category]}</h3>
           <div className="fcard-tags">
-            {imageSourceTypes.map((source) => (
-              <Tag key={source} variant="photo">
-                {SOURCE_TAG_LABELS[source]}
-              </Tag>
-            ))}
+            {/*
+              ONE tag, from this finding's own source.
+
+              This used to render the deduped set of every attached image's
+              source type, identically on all four cards — so a Tanks card
+              showed "Street photo" whenever any street image existed, even
+              though the aerial pass is the only one that ever sees tanks. The
+              tag described the upload set, not the evidence.
+            */}
+            {detection.analysed && detection.source && (
+              <Tag variant="photo">{SOURCE_TAG_LABELS[detection.source]}</Tag>
+            )}
+            {!detection.analysed && <Tag variant="records">Not analysed</Tag>}
             {recordsTag && <Tag variant="records">{recordsTag}</Tag>}
           </div>
         </div>
@@ -116,7 +140,7 @@ export const FindingCard = ({
       {stale && (
         <p className="fcard-stale">
           <AlertTriangle size={13} />
-          The model’s assertion changed since this decision was recorded — worth re-reviewing.
+          The AI assessment changed since this decision was recorded — worth re-reviewing.
         </p>
       )}
 
@@ -154,176 +178,140 @@ export const FindingCard = ({
         </div>
       )}
 
-      <div className="fcard-split">
-        {/* ---------------- AI side ---------------- */}
-        <section className="fpane fpane-ai">
-          <p className="fpane-label">
-            <Bot size={13} />
-            AI finding
-          </p>
-
-          <p className="fpane-verdict">{recommendation(detection)}</p>
+      {/* --------------------- The finding, read only --------------------- */}
+      {/*
+        A record of what was reported, not a form.
+        This pane used to carry an editable "Detected" checkbox and an editable
+        notes field, so an inspector could rewrite the assessment they were
+        being asked to judge. That destroyed the original claim and quietly
+        corrupted the accuracy measurement, which compares what the assessment
+        asserted against what the inspector decided. The inspector's view now
+        lives entirely in their determination and note, where it is attributed
+        to them.
+      */}
+      <div className="fcard-finding">
+        <p className="fcard-verdict">{recommendation(detection)}</p>
+        {detection.analysed ? (
           <StrengthMeter confidence={detection.confidence} />
-          {!decided && detection.confidence <= 0 && <Pill variant="neutral">Not scored</Pill>}
-
-          <label className="fpane-check">
-            <input
-              type="checkbox"
-              checked={detection.detected}
-              onChange={(e) => onChange({ ...detection, detected: e.target.checked })}
-            />
-            Detected (assessor-confirmed)
-          </label>
-
-          {category === 'meters' && (
-            <label className="fpane-field">
-              Meters visible in imagery
-              <input
-                type="number"
-                min={0}
-                value={detection.count ?? 0}
-                onChange={(e) => {
-                  const parsed = Number(e.target.value);
-                  onChange({
-                    ...detection,
-                    count: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
-                  });
-                }}
-                className="fpane-num input-focus"
-              />
-            </label>
-          )}
-
-          <label className="fpane-field">
-            Model notes
-            <textarea
-              value={detection.notes}
-              onChange={(e) => onChange({ ...detection, notes: e.target.value })}
-              rows={2}
-              placeholder="No notes returned for this category."
-              className="input-focus"
-            />
-          </label>
-        </section>
-
-        {/* ------------- Inspector side ------------- */}
-        <section className="fpane fpane-human">
-          <p className="fpane-label">
-            <MapPinned size={13} />
-            Inspector determination
-          </p>
-
-          <div className="fpane-decide">
-            {decided ? (
-              <>
-                <p className={clsx('fpane-outcome', review.status)}>
-                  {review.status === 'confirmed' ? (
-                    <Check size={15} />
-                  ) : review.status === 'rejected' ? (
-                    <X size={15} />
-                  ) : (
-                    <MapPinned size={15} />
-                  )}
-                  {DECISION_LABELS[review.status]}
-                </p>
-                {/*
-                  Confirmed, because Undo is the one genuinely destructive
-                  control in the review. It clears decidedAt, decidedBy, the
-                  reason code AND the modelAsserted/modelConfidence snapshot —
-                  i.e. the signed audit record of what the specialist saw at
-                  the moment they decided. ReviewForm argues at length that
-                  bulk-decide is "a liability hazard, not a convenience";
-                  erasing a signed determination on one misclick is the same
-                  hazard pointed the other way.
-                */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ok = window.confirm(
-                      `Undo the "${DECISION_LABELS[review.status]}" determination for ${CATEGORY_LABELS[category]}?\n\n` +
-                        'This clears the decision, the reason code, and the record of what the model asserted when it was signed. It cannot be recovered.'
-                    );
-                    if (ok) onUndo();
-                  }}
-                  className="btn btn-sm btn-ghost"
-                >
-                  <RotateCcw size={13} />
-                  Undo
-                </button>
-              </>
-            ) : (
-              <div className="fpane-actions">
-                <button
-                  type="button"
-                  onClick={() => onDecide('confirmed', null)}
-                  className="btn btn-sm btn-confirm"
-                >
-                  <Check size={13} />
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDecide('rejected', REASON_CODES.rejected[0].id)}
-                  className="btn btn-sm btn-reject"
-                >
-                  <X size={13} />
-                  Reject
-                </button>
-                {/* The most common real outcome of a desktop screen. */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    onDecide('needs_field_visit', REASON_CODES.needs_field_visit[0].id)
-                  }
-                  className="btn btn-sm btn-field"
-                >
-                  <MapPinned size={13} />
-                  Field visit
-                </button>
-              </div>
-            )}
-          </div>
-
-          {reasons && (
-            <label className="fpane-field">
-              Reason
-              <select
-                value={review.reasonCode ?? reasons[0].id}
-                onChange={(e) => onDecide(review.status as Decision, e.target.value)}
-                className="input-focus"
-              >
-                {reasons.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <label className="fpane-field">
-            Inspector note
-            <textarea
-              value={review.note}
-              onChange={(e) => onNoteChange(e.target.value)}
-              rows={1}
-              placeholder="Recorded against the determination, separate from the model's notes"
-              className="input-focus"
-            />
-          </label>
-
-          {review.decidedAt ? (
-            <p className="fpane-stamp">
-              {review.decidedBy ?? 'Inspector'} · {new Date(review.decidedAt).toLocaleString()}
-              {review.modelConfidence !== null && (
-                <> · model was at {Math.round(review.modelConfidence * 100)}%</>
-              )}
-            </p>
-          ) : (
-            <p className="fpane-stamp is-muted">No determination recorded yet.</p>
-          )}
-        </section>
+        ) : (
+          <Pill variant="neutral">No imagery analysed</Pill>
+        )}
+        {category === 'meters' && detection.analysed && detection.detected && (
+          <span className="fcard-count">
+            {detection.count === 1 ? '1 meter visible' : `${detection.count ?? 0} meters visible`}
+          </span>
+        )}
       </div>
+
+      {detection.notes.trim() && <p className="fcard-notes">{detection.notes}</p>}
+
+      {/* ---------------------- The determination ---------------------- */}
+      <div className="fcard-decide">
+        {decided ? (
+          <div className="fcard-outcome-row">
+            <p className={clsx('fcard-outcome', review.status)}>
+              {review.status === 'confirmed' ? (
+                <Check size={15} />
+              ) : review.status === 'rejected' ? (
+                <X size={15} />
+              ) : (
+                <MapPinned size={15} />
+              )}
+              {DECISION_LABELS[review.status]}
+            </p>
+            {reasons && (
+              <label className="fcard-reason">
+                <span className="sr-only">Reason</span>
+                <select
+                  value={review.reasonCode ?? reasons[0].id}
+                  onChange={(e) => onDecide(review.status as Decision, e.target.value)}
+                  className="input-focus"
+                >
+                  {reasons.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {/*
+              Confirmed, because Undo is the one genuinely destructive control
+              in the review. It clears decidedAt, decidedBy, the reason code
+              AND the assertion snapshot — the signed record of what the
+              specialist saw at the moment they decided.
+            */}
+            <button
+              type="button"
+              onClick={() => {
+                const ok = window.confirm(
+                  `Undo the "${DECISION_LABELS[review.status]}" determination for ${CATEGORY_LABELS[category]}?
+
+` +
+                    'This clears the decision, the reason code, and the record of what the assessment reported when it was signed. It cannot be recovered.'
+                );
+                if (ok) onUndo();
+              }}
+              className="btn btn-sm btn-ghost fcard-undo"
+            >
+              <RotateCcw size={13} />
+              Undo
+            </button>
+          </div>
+        ) : (
+          <div className="fcard-actions">
+            <button
+              type="button"
+              onClick={() => onDecide('confirmed', null)}
+              className="btn btn-sm btn-confirm"
+            >
+              <Check size={13} />
+              Confirm present
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecide('rejected', REASON_CODES.rejected[0].id)}
+              className="btn btn-sm btn-reject"
+            >
+              <X size={13} />
+              Not present
+            </button>
+            {/* The most common real outcome of a desktop screen. */}
+            <button
+              type="button"
+              onClick={() => onDecide('needs_field_visit', REASON_CODES.needs_field_visit[0].id)}
+              className="btn btn-sm btn-field"
+            >
+              <MapPinned size={13} />
+              Field visit
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* The note is only meaningful once a determination exists to attach it to. */}
+      {decided && (
+        <label className="fcard-note">
+          <span>Inspector note</span>
+          <textarea
+            value={review.note}
+            onChange={(e) => onNoteChange(e.target.value)}
+            rows={2}
+            placeholder="Optional — recorded against this determination"
+            className="input-focus"
+          />
+        </label>
+      )}
+
+      {review.decidedAt && (
+        <p className="fcard-stamp">
+          {review.decidedBy ?? 'Inspector'} · {new Date(review.decidedAt).toLocaleString()}
+          {review.modelConfidence !== null && (
+            <> · assessment reported {Math.round(review.modelConfidence * 100)}%</>
+          )}
+        </p>
+      )}
+
     </article>
   );
 };

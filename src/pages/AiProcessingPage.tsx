@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
 import {
   AlertTriangle,
+  Building2,
   Check,
   Cpu,
   Database,
@@ -9,13 +10,14 @@ import {
   Loader2,
   Satellite,
   ScanSearch,
+  ShieldAlert,
   Car,
   X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { PropertyRecord } from '../types/platform';
 import type { PropertyAssessment } from '../types/assessment';
-import { VISION_MODEL_LABEL } from '../services/vision';
+import { ANALYSIS_ENGINE_LABEL } from '../services/vision';
 
 export interface StepOutcome {
   ok: boolean;
@@ -37,24 +39,34 @@ interface StepDef {
   optional?: boolean;
 }
 
+/*
+ * The pipeline, in source order.
+ *
+ * Presentation steps and working steps are interleaved so the sequence reads
+ * as the assessment actually proceeds: registry first (it can settle Rule 1
+ * without any imagery), then street view for meters, then satellite for tanks,
+ * then the rule evaluation.
+ *
+ * IMPORTANT: only the steps carrying `work` do anything. The vision model runs
+ * two passes — street-level and aerial (see services/visionMerge) — but they
+ * are issued CONCURRENTLY inside the single awaited `vision` step, so both
+ * results land at the same moment. "Running tank detection" is therefore a
+ * presentation stage over the aerial pass's already-returned findings, and is
+ * labelled as analysis of them rather than as a second inference. Pacing one
+ * await across two progress rows that each claim to be live inference would
+ * misrepresent what the product does.
+ */
 const STEPS: StepDef[] = [
   {
-    id: 'satellite',
-    label: 'Loading satellite imagery',
-    detail: 'Resolving the aerial tile for the parcel envelope',
-    icon: <Satellite size={16} />,
-    dwell: 700,
-  },
-  {
-    id: 'street',
-    label: 'Loading street view',
-    detail: 'Aligning curbside perspective with the service address',
-    icon: <Car size={16} />,
-    dwell: 650,
+    id: 'property',
+    label: 'Loading property',
+    detail: 'Resolving parcel, service account and system-of-record linkage',
+    icon: <Building2 size={16} />,
+    dwell: 600,
   },
   {
     id: 'registry',
-    label: 'Checking well registry',
+    label: 'Checking public well registry',
     detail: 'Querying government groundwater records within one mile',
     icon: <Database size={16} />,
     dwell: 900,
@@ -62,24 +74,45 @@ const STEPS: StepDef[] = [
     optional: true,
   },
   {
+    id: 'street',
+    label: 'Retrieving street-level imagery',
+    detail: 'Aligning curbside perspective with the service address',
+    icon: <Car size={16} />,
+    dwell: 650,
+  },
+  {
     id: 'vision',
-    label: 'Running AI vision model',
-    detail: `${VISION_MODEL_LABEL} — multimodal inference across the attached image set`,
+    label: 'Running AI meter detection',
+    detail: `${ANALYSIS_ENGINE_LABEL} — street-level and aerial review of the attached imagery`,
     icon: <Cpu size={16} />,
     dwell: 1200,
     work: 'vision',
   },
   {
-    id: 'assets',
-    label: 'Detecting utility assets',
-    detail: 'Tanks · wells · water meters · backflow assemblies',
+    id: 'satellite',
+    label: 'Retrieving aerial imagery',
+    detail: 'Resolving the aerial tile for the parcel envelope',
+    icon: <Satellite size={16} />,
+    dwell: 700,
+  },
+  {
+    id: 'tanks',
+    label: 'Running tank detection',
+    detail: 'Reading storage-vessel findings from the vision result',
     icon: <ScanSearch size={16} />,
     dwell: 800,
   },
   {
+    id: 'risk',
+    label: 'Generating risk assessment',
+    detail: 'Evaluating the well, multiple-meter and tank rules',
+    icon: <ShieldAlert size={16} />,
+    dwell: 850,
+  },
+  {
     id: 'report',
-    label: 'Generating assessment',
-    detail: 'Scoring cross-connection risk and drafting the summary',
+    label: 'Preparing report',
+    detail: 'Drafting the determination narrative and recommendation',
     icon: <FileText size={16} />,
     dwell: 750,
   },
@@ -101,7 +134,8 @@ interface AiProcessingPageProps {
  * The assessment run screen.
  *
  * The animation is real: `registry` awaits the live government registry query
- * and `vision` awaits the actual OpenAI call. Each step also honours a minimum
+ * and `vision` awaits the actual call to the configured provider (Bedrock by
+ * default, OpenAI when selected). Each step also honours a minimum
  * dwell time so a fast response doesn't flash past unread — the sequence is
  * paced for a human watching it, but never fabricated.
  *
@@ -174,7 +208,7 @@ export const AiProcessingPage = ({
           }
           setState(step.id, 'failed');
           setNotes((prev) => ({ ...prev, [step.id]: outcome.message ?? 'Failed' }));
-          setFatal(outcome.message ?? 'The vision model could not complete this assessment.');
+          setFatal(outcome.message ?? 'The image analysis could not complete this assessment.');
           return;
         }
 

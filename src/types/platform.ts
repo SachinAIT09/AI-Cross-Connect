@@ -25,14 +25,14 @@ export type WorkflowStage =
  * User-facing name for each stage.
  *
  * These MUST match the sidebar labels in `layout/Sidebar.tsx`. The stage *ids*
- * are historical — `queue` is what the user sees as "Dashboard", and
- * `dashboard` is what they see as "Programme". Keeping the ids while aligning
- * the labels here means the topbar badge and breadcrumbs agree with the nav,
- * which they previously did not.
+ * are historical — `queue` is the Assessment Queue and `dashboard` is the
+ * programme Dashboard. Keeping the ids while aligning the labels here means the
+ * topbar badge and breadcrumbs agree with the nav, which they previously did
+ * not.
  */
 export const STAGE_TITLES: Record<WorkflowStage, string> = {
-  queue: 'Dashboard',
-  dashboard: 'Programme',
+  queue: 'Assessment Queue',
+  dashboard: 'Dashboard',
   datasources: 'Data Sources',
   overview: 'Property Overview',
   processing: 'AI Assessment',

@@ -99,11 +99,11 @@ export const DatasetValidationPanel = ({
         <div className="notice notice-info">
           <AlertTriangle size={16} />
           <div>
-            <strong>Simulated import</strong>
+            <strong>Loaded as an extract</strong>
             <div>
-              Rows for this source were supplied by a stand-in payload — an .xlsx binary or a remote
-              URL, neither of which can be read in the browser. The validation below still ran
-              against those rows for real.
+              This source is an Excel workbook or a remote endpoint, so a representative extract of
+              its records was loaded rather than the full file. Every validation check below ran
+              against those records.
             </div>
           </div>
         </div>

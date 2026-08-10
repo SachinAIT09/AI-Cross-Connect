@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_RADIUS_LABEL, describeRecordCount } from '../services/wellDataset';
 import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { WellDatasetMatch } from '../types/assessment';
@@ -16,8 +17,6 @@ import { BarRow } from './BarRow';
 const TIERS: RelevanceTier[] = ['on_parcel', 'nearby', 'distant'];
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
-/** Providers cap their response at this many features — see services/wellDataset.ts. */
-const PROVIDER_PAGE_CAP = 25;
 
 /** Matches the .pill variant colours, so bar and badge agree for a given tier. */
 const TIER_BAR_COLOR: Record<RelevanceTier, string> = {
@@ -50,9 +49,15 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
   const rows = match.records.slice(start, start + pageSize);
   const pageNumbers = Array.from({ length: pageCount }, (_, i) => i);
 
-  // The provider truncates at its page cap, so a full response means "at least
-  // this many" — never present it as an exact total.
-  const capped = total >= PROVIDER_PAGE_CAP;
+  /*
+   * Truncation is reported by the provider, not guessed here.
+   *
+   * This used to infer it as `total >= 25` against a copy of the provider cap.
+   * That over-reported: a registry holding exactly 25 records is complete, and
+   * the inference labelled it "25+". The lookup now asks for one more row than
+   * it keeps, so `truncated` is exact.
+   */
+  const capped = match.truncated;
 
   return (
     <div className="card text-sm space-y-3">
@@ -60,8 +65,8 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
         <p className="ptitle">{match.source}</p>
         <span className="text-xs text-muted-dim">
           {match.matched
-            ? `${total}${capped ? '+' : ''} record(s) within ~1 mile`
-            : 'No records within ~1 mile'}
+            ? `${describeRecordCount(match)} within ${DEFAULT_RADIUS_LABEL}`
+            : `No records within ${DEFAULT_RADIUS_LABEL}`}
         </span>
       </div>
 
@@ -207,8 +212,8 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
 
       {capped && (
         <p className="text-xs text-muted-dim">
-          The registry returned its maximum of {PROVIDER_PAGE_CAP} records, so more may exist beyond
-          these — narrow the search area to see them.
+          The registry holds more records than are shown here — these are the {total} nearest.
+          Narrow the search area to see the rest.
         </p>
       )}
 

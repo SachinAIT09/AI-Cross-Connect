@@ -13,11 +13,28 @@ import { ReportPage } from './pages/ReportPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import type { DataSourceStep } from './pages/DataSourcesPage';
 import { analyzePropertyImages } from './services/vision';
-import { wellDatasetProviders } from './services/wellDataset';
+import {
+  DEFAULT_RADIUS_LABEL,
+  describeRecordCount,
+  resolveWellProvider,
+  wellDatasetProviders,
+} from './services/wellDataset';
 import { geocodeAddress } from './services/geocode';
 import { exportAssessmentAsCsv, exportAssessmentAsJson } from './services/exportAssessment';
+import { runAssessment } from './services/assessmentRun';
 import { assessRisk } from './utils/risk';
 import { buildSummary } from './utils/summary';
+import { Cancelled, mapWithConcurrency } from './utils/concurrency';
+import type { BatchJob } from './utils/batchRun';
+import {
+  finishBatchJob,
+  markCancelled,
+  markDone,
+  markFailed,
+  markRunning,
+  requestCancel,
+  startBatchJob,
+} from './utils/batchRun';
 import {
   CURRENT_INSPECTOR,
   DEMO_PROPERTIES,
@@ -26,11 +43,14 @@ import {
   RECENT_PROPERTY_IDS,
 } from './data/demoData';
 import { storedAssessmentFor } from './data/demoAssessments';
+import type { IntegrationReceipt, IntegrationTargetKey } from './services/integrations';
+import { sendDetermination } from './services/integrations';
+import { IntegrationError } from './services/integrationError';
 import type { StoredAssessment } from './data/demoAssessments';
 import type {
-  AssessmentFindings,
   Decision,
   FindingCategory,
+  IntegrationHandoff,
   PropertyAssessment,
   PropertyImage,
 } from './types/assessment';
@@ -51,6 +71,7 @@ function newAssessment(): PropertyAssessment {
     wellMatch: null,
     status: 'idle',
     error: null,
+    handoffs: [],
   };
 }
 
@@ -82,6 +103,21 @@ function stageFromHash(): WorkflowStage {
   const raw = window.location.hash.replace(/^#\/?/, '') as WorkflowStage;
   return COLD_START_SAFE.includes(raw) ? raw : 'queue';
 }
+
+/**
+ * How many parcels a territory run assesses at once.
+ *
+ * This bounds MODEL calls, which is the one thing `services/http.ts` cannot do.
+ * That module spaces requests per host, so registry queries and imagery tiles
+ * pace themselves no matter how many parcels are in flight — but both vision
+ * SDKs hold their own transport and never pass through it. Each parcel issues
+ * two concurrent passes, so this ceiling means at most eight open multimodal
+ * calls, which is where the providers stay comfortable.
+ *
+ * Raising it does not make a run proportionally faster: a parcel is dominated by
+ * model latency, not by ours.
+ */
+const BATCH_CONCURRENCY = 4;
 
 function App() {
   // The work queue is the landing surface: the software tells the inspector
@@ -265,6 +301,8 @@ function App() {
         aiFindings: stored.findings,
         reviews: stored.reviews,
         wellMatch: stored.wellMatch,
+        // A reopened determination still knows where it was sent.
+        handoffs: stored.handoffs ?? [],
         status: 'ready',
       });
       setAnalysedAt(stored.analysedAt);
@@ -352,9 +390,179 @@ function App() {
         findings,
         reviews: assessment.reviews,
         wellMatch: assessment.wellMatch,
+        handoffs: assessment.handoffs,
       },
     }));
     showToast(`Determination filed — ${property.address} recorded as ${risk.tier}.`);
+  };
+
+  // ---------------------------------------------------------------------
+  // Territory run — many parcels at once
+  // ---------------------------------------------------------------------
+
+  /*
+   * Batch state is deliberately SEPARATE from `assessment`/`property`/`stage`.
+   *
+   * The interactive path assesses exactly one parcel and defends that with
+   * `activePropertyIdRef`, which discards any result that lands after a
+   * different parcel was opened. That guard is correct and is left untouched —
+   * so a batch cannot reuse those handlers, because opening a parcel mid-run
+   * would throw its results away.
+   *
+   * Instead `runAssessment` takes the parcel as an argument and touches no
+   * component state, and everything it produces lands here. Consequences worth
+   * being explicit about: a batch never writes `assessment`, so the screen the
+   * inspector is on is unaffected by a run happening behind it, and opening a
+   * parcel mid-run neither cancels the run nor corrupts it.
+   */
+  const [batchJob, setBatchJob] = useState<BatchJob | null>(null);
+  const batchAbortRef = useRef<AbortController | null>(null);
+
+  const handleCancelBatch = () => {
+    batchAbortRef.current?.abort();
+    setBatchJob((prev) => (prev ? requestCancel(prev) : prev));
+    // Honest wording: in-flight parcels finish. The vision SDKs do not accept
+    // an abort signal, so those calls complete — and are billed — regardless.
+    showToast('Stopping — parcels already running will finish.');
+  };
+
+  const handleRunBatch = async (ids: string[]) => {
+    // A run already in progress owns the controller; refuse rather than stack.
+    if (batchAbortRef.current) return;
+
+    const targets = ids
+      .map((id) => properties.find((p) => p.id === id))
+      .filter((p): p is PropertyRecord => Boolean(p));
+    if (targets.length === 0) return;
+
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    setBatchJob(startBatchJob(targets, new Date().toISOString()));
+
+    await mapWithConcurrency(
+      targets,
+      BATCH_CONCURRENCY,
+      (target) => runAssessment(target, { signal: controller.signal }),
+      {
+        signal: controller.signal,
+        onStart: (target) => {
+          setBatchJob((prev) => (prev ? markRunning(prev, target.id) : prev));
+        },
+        onSettled: (target, _index, result) => {
+          if (result.status === 'rejected') {
+            const cancelled = result.reason instanceof Cancelled;
+            const message =
+              result.reason instanceof Error ? result.reason.message : 'Assessment failed';
+            setBatchJob((prev) =>
+              prev
+                ? cancelled
+                  ? markCancelled(prev, target.id)
+                  : markFailed(prev, target.id, message)
+                : prev
+            );
+            return;
+          }
+
+          const run = result.value;
+          setBatchJob((prev) =>
+            prev ? markDone(prev, target.id, run.risk.tier, run.warnings) : prev
+          );
+
+          /*
+           * A batch result is SCORED, not DETERMINED.
+           *
+           * `handleFileDetermination` writes 'Assessed'/'Escalated' because an
+           * inspector has just confirmed every category. Nothing here has been
+           * reviewed — `runAssessment` scores with empty reviews — so writing
+           * those statuses would move parcels out of the Pending chip and into
+           * the assessed count with nobody having looked at them, and
+           * `summarisePortfolio` would report unreviewed work as reviewed.
+           *
+           * 'In review' is the accurate status and needs nothing new: the
+           * Needs Review bucket in utils/priority.ts already matches it. The
+           * tier IS written, because prioritising the queue is the entire point
+           * of running a batch.
+           */
+          setProperties((prev) =>
+            prev.map((p) =>
+              p.id === target.id
+                ? {
+                    ...p,
+                    assessmentStatus: 'In review' as AssessmentStatus,
+                    riskTier: run.risk.tier,
+                    lastInspection: run.analysedAt,
+                  }
+                : p
+            )
+          );
+          setFiledAssessments((prev) => ({
+            ...prev,
+            [target.id]: {
+              propertyId: target.id,
+              analysedAt: run.analysedAt,
+              archivedImageCount: run.imageCount,
+              findings: run.findings,
+              // Empty, and that is the point — reopening this parcel shows the
+              // findings awaiting a determination, not a determination made.
+              reviews: emptyReviews(),
+              wellMatch: run.wellMatch,
+              handoffs: [],
+            },
+          }));
+        },
+      }
+    );
+
+    batchAbortRef.current = null;
+    setBatchJob((prev) => (prev ? finishBatchJob(prev, new Date().toISOString()) : prev));
+  };
+
+  const handleDismissBatch = () => {
+    if (batchAbortRef.current) return;
+    setBatchJob(null);
+  };
+
+  /**
+   * Transmits the determination to a utility system of record.
+   *
+   * Throws on failure — the report page owns the failed/retry presentation,
+   * because a rejected handoff is transient state about an attempt, not a fact
+   * about the determination. Only successes are recorded.
+   */
+  const handleSendDetermination = async (
+    target: IntegrationTargetKey
+  ): Promise<IntegrationReceipt> => {
+    // Same discipline as every other async handler here: a receipt that
+    // resolved after the user opened a different parcel must not be written
+    // onto that parcel's record.
+    const issuedFor = activePropertyIdRef.current;
+    const receipt = await sendDetermination(target, assessment, property ?? undefined);
+    if (activePropertyIdRef.current !== issuedFor) {
+      throw new IntegrationError('Handoff discarded — a different property was opened.');
+    }
+
+    const handoff: IntegrationHandoff = {
+      target: receipt.target,
+      targetLabel: receipt.targetLabel,
+      sentAt: receipt.sentAt,
+      httpStatus: receipt.httpStatus,
+      referenceId: receipt.referenceId,
+    };
+
+    setAssessment((prev) => ({ ...prev, handoffs: [...prev.handoffs, handoff] }));
+    // Mirror into the filed record so reopening the parcel still shows it.
+    if (property) {
+      setFiledAssessments((prev) => {
+        const filed = prev[property.id];
+        if (!filed) return prev;
+        return {
+          ...prev,
+          [property.id]: { ...filed, handoffs: [...(filed.handoffs ?? []), handoff] },
+        };
+      });
+    }
+    showToast(`Determination sent to ${receipt.targetLabel}.`);
+    return receipt;
   };
 
   // ---------------------------------------------------------------------
@@ -454,7 +662,7 @@ function App() {
     const issuedFor = activePropertyIdRef.current;
     setWellLookupBusy(true);
     try {
-      const match = await wellDatasetProviders[wellProviderKey].lookup({
+      const match = await resolveWellProvider(wellProviderKey).lookup({
         latitude: assessment.latitude,
         longitude: assessment.longitude,
       });
@@ -466,7 +674,7 @@ function App() {
       return {
         ok: true,
         message: match.matched
-          ? `${match.recordCount} record(s) found within ~1 mile.`
+          ? `${describeRecordCount(match)} found within ${DEFAULT_RADIUS_LABEL}.`
           : 'No records matched in the selected region.',
       };
     } catch (err) {
@@ -485,10 +693,6 @@ function App() {
   const handleLookupWellsInteractive = async () => {
     const result = await handleLookupWells();
     showToast(result.message ?? (result.ok ? 'Registry checked.' : 'Registry lookup failed.'));
-  };
-
-  const handleUpdateFindings = (findings: AssessmentFindings) => {
-    setAssessment((prev) => ({ ...prev, aiFindings: findings }));
   };
 
   /**
@@ -520,9 +724,19 @@ function App() {
                 : new Date().toISOString(),
             decidedBy: CURRENT_INSPECTOR.name,
             reasonCode,
-            // Snapshot what the model was claiming at the moment of decision.
-            modelAsserted: detection?.detected ?? null,
-            modelConfidence: detection?.confidence ?? null,
+            /*
+             * Snapshot what the model was claiming at the moment of decision.
+             *
+             * `null` when the category was never analysed — recording
+             * `asserted: false, confidence: 0` would put "the model said there
+             * is nothing here" in the audit trail for a question it was never
+             * asked. It also defeats `isReviewStale`, which compares the stored
+             * assertion against the current one: adding the missing imagery
+             * later and getting a genuine `false` would look like no change at
+             * all, so the determination would never be flagged for re-review.
+             */
+            modelAsserted: detection?.analysed ? detection.detected : null,
+            modelConfidence: detection?.analysed ? detection.confidence : null,
           },
         },
       };
@@ -626,7 +840,7 @@ function App() {
     matchProviderKey !== wellProviderKey;
 
   const wellProviders = Object.values(wellDatasetProviders);
-  const selectedProvider = wellDatasetProviders[wellProviderKey];
+  const selectedProvider = resolveWellProvider(wellProviderKey);
 
   /*
    * `assessment` and `report` each render two different things: the real
@@ -666,6 +880,10 @@ function App() {
             onOpenProperty={openPropertyById}
             onToggleSave={toggleSave}
             onOpenSearch={() => setSearchOpen(true)}
+            batchJob={batchJob}
+            onRunBatch={handleRunBatch}
+            onCancelBatch={handleCancelBatch}
+            onDismissBatch={handleDismissBatch}
           />
         )}
 
@@ -705,6 +923,7 @@ function App() {
           <PropertyOverviewPage
             property={property}
             assessment={assessment}
+            risk={risk}
             history={history}
             wellProviders={wellProviders}
             wellProviderKey={wellProviderKey}
@@ -759,7 +978,6 @@ function App() {
               onWellProviderChange={setWellProviderKey}
               onLookupWells={handleLookupWellsInteractive}
               onRunAnalysis={handleRerunAnalysis}
-              onUpdateFindings={handleUpdateFindings}
               onDecideCategory={handleDecideCategory}
               onUndoCategory={handleUndoCategory}
               onReviewNoteChange={handleReviewNoteChange}
@@ -809,6 +1027,7 @@ function App() {
               */
               filed={filedAssessments[property.id]?.findings === assessment.aiFindings}
               onFile={handleFileDetermination}
+              onSendTo={handleSendDetermination}
               onHome={() => setStage('queue')}
             />
           ) : (

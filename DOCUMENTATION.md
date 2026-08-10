@@ -374,7 +374,35 @@ A modal overlay, opened from the topbar or `/`. Three modes — **Address** (liv
 
 ### 8.3 Property Overview (`PropertyOverviewPage.tsx`)
 
-The parcel record (address, parcel number, water district, service account, type, year built, status, last inspection); editable coordinates with a geocode button; the registry selector with a **`Check well dataset` button**; an imagery strip showing satellite/street-view/drive-by availability against what is actually attached; the `ImageUpload` control; and prior inspection history.
+The parcel record (address, parcel number, water district, service account, type, year built, status, last inspection); editable coordinates with a geocode button; the registry selector with a **`Check well dataset` button**; an imagery strip showing satellite/street-view/drive-by availability against what is actually attached; **automatic imagery retrieval** (see below); the `ImageUpload` control; and prior inspection history.
+
+**Automatic imagery retrieval (`services/imagery.ts`).** `Fetch Street View` and `Fetch Satellite` pull imagery straight from the parcel coordinates, so an assessment does not depend on someone screenshotting Google Maps by hand.
+
+The two passes have different providers, because the open imagery landscape answers them differently:
+
+| Pass | Default provider | Key required | Why |
+|---|---|---|---|
+| Aerial (tanks, wells) | **Esri World Imagery** | **none** | Verified to return real imagery at zoom 20 in both the US and Canada, with `Access-Control-Allow-Origin: *`. Satellite retrieval therefore works on a clean checkout. |
+| Street-level (meters, assemblies) | **Google Street View Static** | `VITE_GOOGLE_MAPS_API_KEY` | No open equivalent. Coverage *is* the requirement — Rule 2 counts meters visually on the client's explicit instruction, and Mapillary's residential coverage is too sparse to answer it. |
+
+`VITE_AERIAL_PROVIDER` switches the aerial pass between `esri` (default) and `google`. Buttons are gated **per kind**: a missing Google key disables Street View while leaving aerial retrieval available, because withholding the half that is ready helps nobody. Provider attribution is rendered beneath the buttons as a licence condition, not a credit.
+
+Three guards matter more than the fetches themselves, because each failure mode returns something that *looks* like a photograph:
+
+- **Street View is pre-flighted through its metadata endpoint**, which is free and reports `ZERO_RESULTS` for a location Google has never driven. The image endpoint answers those with **HTTP 200 and a grey placeholder**.
+- **Esri returns HTTP 200 and a grey "Map data not yet available" card** beyond its native resolution. It is caught by looking at the pixels: sampled colour-bucket count and luminance standard deviation. The thresholds are measured, not guessed — the placeholder scores 16 buckets / stddev 5.5, real tiles from three regions scored 368–567 / 38–53. Both conditions must hold before a tile is rejected, so a genuinely flat scene (snow, water, bare roof) is not thrown away. `fetchEsriSatellite` walks a zoom ladder (20 → 19 → 18) and returns the first level with real pixels, recording the zoom and ground sample distance in the filename.
+- **Every response is checked for an `image/*` content type.** A rejected Google key returns 403 with a `text/plain` body, which would otherwise be base64-encoded into a `data:` URL and carried downstream as a tile.
+
+Esri is an **XYZ tile service**, not a centre-on-this-coordinate endpoint, so the aerial image is composed: the tile range is derived from the crop window and drawn onto a canvas. A fixed 3×3 grid is not sufficient — the Modesto demo parcel lands at pixel 252 of 256, hard against a tile edge, and a centred 640×640 crop runs past the block.
+
+The street-level camera is **aimed**: the metadata response gives the panorama's true position, and the heading is the bearing from there to the parcel. Google's default framing points wherever the car was facing, which on a narrow street is often the property opposite — and the meters this pass exists to count are at the front of the right one. Google aerial tiles use `maptype=satellite` rather than `hybrid`: road and label overlays sit on top of the back-yard structures being looked for.
+
+Two guards matter more than the fetch itself, because both failure modes return something that *looks* like a photograph:
+
+- **Street View is pre-flighted through its metadata endpoint**, which is free and reports `ZERO_RESULTS` for a location Google has never driven. The image endpoint answers those with **HTTP 200 and a grey placeholder** — attached blindly, that becomes evidence the model is asked to assess.
+- **Every response is checked for an `image/*` content type.** A rejected key returns 403 with a `text/plain` body, which would otherwise be base64-encoded into a `data:` URL and carried downstream as a tile.
+
+The street-level camera is **aimed**: the metadata response gives the panorama's true position, and the heading is the bearing from there to the parcel. Google's default framing points wherever the car was facing, which on a narrow street is often the property opposite — and the meters this pass exists to count are at the front of the right one. Aerial tiles use `maptype=satellite` rather than `hybrid`: road and label overlays sit on top of the back-yard structures being looked for.
 
 **The registry lookup is standalone here.** A specialist can enter an address, geocode it, and immediately query the government well registry — seeing well IDs, counts, distances and relevance tiers in a full `WellMatchPanel` — *without* attaching imagery or spending a model call. The AI run queries the registry too (step 3 of the processing screen), but it is not a prerequisite. Results appear as a summary notice plus a **Well Registry Results** panel.
 
@@ -384,11 +412,31 @@ The parcel record (address, parcel number, water district, service account, type
 
 > **Removed:** a four-tile KPI strip (Coordinates · Images · Well dataset · Well records) that sat above the parcel record. On a fresh, unassessed property three of the four tiles read "0", "Idle" or "—" — a headline row announcing that nothing had happened yet, directly above cards containing the same four facts. Deleted rather than filled in, since the facts belong to the cards below, not a summary of them.
 
+### 8.3b Naming: what the client sees vs. what the record keeps
+
+Every screen calls the analysis **"Automated Image Analysis"** (`ANALYSIS_ENGINE_LABEL` in
+`services/vision.ts`). No screen names a vendor or a model. Inspectors, supervisors and the
+customers who receive a notice are being told *how* their property was assessed, not which model
+was under contract — and a vendor name on a determination dates the document the moment the engine
+is upgraded.
+
+The precise engine identity is **not discarded**, because a determination that cannot say what
+produced its findings is a defect in the regulatory record. It travels in the audit artefacts
+instead: `analysisEngine` in the JSON export and an `analysis_engine` column in the CSV. That is
+what a compliance analyst opens when they need to establish provenance, and it is not what a
+customer reads.
+
+The same rule governs configuration. A disabled retrieval button says *"Street View retrieval is
+not enabled for this environment"* — it names the capability, not the environment variable. Variable
+names live in `.env.example`, where the person who can act on them is looking.
+
 ### 8.4 AI Processing (`AiProcessingPage.tsx`)
 
-Six animated steps: Loading satellite imagery → Loading street view → Checking well registry → Running AI vision model → Detecting utility assets → Generating assessment.
+Eight animated steps: Loading property → Checking public well registry → Downloading Google Street View → Running AI meter detection → Downloading Google Satellite → Running tank detection → Generating risk assessment → Preparing report.
 
-**The animation is real.** The registry step awaits the live government query; the vision step awaits the actual OpenAI call. Each step also honours a minimum dwell time so a fast response doesn't flash past unread — paced for a human, never fabricated.
+**The animation is real.** The registry step awaits the live government query; the vision step awaits the actual call to the configured provider (Bedrock by default). Each step also honours a minimum dwell time so a fast response doesn't flash past unread — paced for a human, never fabricated.
+
+Only the steps carrying `work` do anything. The vision model runs two passes — street-level for meters and assemblies, aerial for tanks and wells — but they are issued concurrently inside the one awaited step, so both results arrive together. "Running tank detection" reads the aerial pass's returned findings; it is labelled as analysis of them, not as a second inference.
 
 - A registry failure is **non-fatal**: marked `Skipped`, the run continues.
 - A vision failure **halts** the run and offers Retry — there is no assessment without it.
@@ -730,7 +778,7 @@ Three fixes during the theming work were driven by these measurements rather tha
 | `datasources/DatasetValidationPanel.tsx` | 191 | Validation results |
 | `datasources/DataSourceSummary.tsx` | 153 | Input provenance |
 | **components — assessment** | | |
-| `FindingCard.tsx` | 296 | AI vs. inspector split + CIS strip |
+| `FindingCard.tsx` | 296 | One decision row per category: read-only finding, CIS strip, determination |
 | `GlobalSearch.tsx` | 248 | Address / parcel / GPS overlay |
 | `WellMatchPanel.tsx` | 180 | Registry results |
 | `ReviewForm.tsx` | 144 | Review rail + grid |

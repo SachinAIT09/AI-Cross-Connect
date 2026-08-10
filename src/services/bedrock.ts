@@ -1,6 +1,13 @@
 import AnthropicBedrock from '@anthropic-ai/bedrock-sdk';
 import type { AssessmentFindings, PropertyImage } from '../types/assessment';
-import { SYSTEM_PROMPT, assertHasImages, normalizeFindings, userInstruction } from './visionPrompt';
+import {
+  SATELLITE_PROMPT,
+  STREET_VIEW_PROMPT,
+  assertHasImages,
+  userInstruction,
+} from './visionPrompt';
+import { mergePasses, splitBySource } from './visionMerge';
+import type { PassResult, VisionGroup } from './visionMerge';
 
 /**
  * Claude Sonnet 4.5 on AWS Bedrock — the vision provider.
@@ -18,6 +25,10 @@ import { SYSTEM_PROMPT, assertHasImages, normalizeFindings, userInstruction } fr
  *   - Mantle         → bedrock-mantle:CreateInference
  * Granting the wrong one fails with a 403 whose message names the action you
  * did not grant, which reads as if no policy were attached at all.
+ *
+ * TWO CALLS PER ASSESSMENT — see ./visionPrompt. Street-level imagery is asked
+ * about meters and backflow assemblies; aerial imagery is asked about tanks and
+ * wells. They run concurrently.
  */
 
 /**
@@ -62,8 +73,26 @@ if (bedrockConfigured && import.meta.env.PROD) {
 
 // Note the option names: the legacy client takes `awsSecretKey`, while the
 // Mantle client takes `awsSecretAccessKey`. They are not interchangeable.
+/*
+ * A ceiling on the model call.
+ *
+ * Every other outbound request in the app runs under the 15s abort in
+ * services/http, but the SDK owns its own transport and had no timeout set at
+ * all — a hung inference left the processing screen spinning with no way out
+ * but a reload. 90s rather than 15s because a two-image multimodal call at
+ * 4096 max_tokens legitimately takes tens of seconds; the point is that it
+ * terminates, not that it terminates quickly.
+ *
+ * Retries are the SDK's own, stated explicitly so the behaviour is visible
+ * here rather than inherited silently. Re-running inference has no side effect
+ * beyond cost — unlike the determination handoff, which must never retry.
+ */
+const VISION_TIMEOUT_MS = 90_000;
+
 const client = new AnthropicBedrock({
   awsRegion: region,
+  timeout: VISION_TIMEOUT_MS,
+  maxRetries: 2,
   awsAccessKey: accessKeyId ?? '',
   awsSecretKey: secretAccessKey ?? '',
   dangerouslyAllowBrowser: true,
@@ -105,33 +134,18 @@ function toImageBlock(image: PropertyImage) {
   };
 }
 
-/** Comfortably above the ~300-token findings object. Thinking is off on this model. */
+/**
+ * `max_tokens` must cover the findings object plus a regions array per
+ * category. Thinking is off on this model, so this is response text only.
+ */
 const MAX_TOKENS = 4096;
 
-export async function analyzePropertyImages(images: PropertyImage[]): Promise<AssessmentFindings> {
-  if (!bedrockConfigured) {
-    throw new Error(
-      'AWS Bedrock is not configured. Add VITE_AWS_REGION, VITE_AWS_ACCESS_KEY_ID and ' +
-        'VITE_AWS_SECRET_ACCESS_KEY to your .env file.'
-    );
-  }
-  assertHasImages(images.length);
-
+/** Runs one viewpoint's pass. Returns the parsed JSON, or throws. */
+async function runPass(group: VisionGroup, images: PropertyImage[]): Promise<unknown> {
   const response = await client.messages.create({
     model: BEDROCK_MODEL_ID,
     max_tokens: MAX_TOKENS,
-    // Top-level, not a `role: 'system'` message — the Messages API takes the
-    // system prompt as its own parameter.
-    system: SYSTEM_PROMPT,
-    /*
-     * No `output_config` here.
-     *
-     * Structured outputs are not supported on Sonnet 4.5, so the response shape
-     * is requested by SYSTEM_PROMPT ("Return ONLY a JSON object…") and enforced
-     * after the fact by normalizeFindings. FINDINGS_SCHEMA in ./visionPrompt is
-     * the machine-readable version of that same shape, ready to pass as
-     * `output_config.format` if this ever moves to a model that supports it.
-     */
+    system: group === 'satellite' ? SATELLITE_PROMPT : STREET_VIEW_PROMPT,
     messages: [
       {
         role: 'user',
@@ -139,11 +153,20 @@ export async function analyzePropertyImages(images: PropertyImage[]): Promise<As
           {
             type: 'text',
             text: userInstruction(
-              images.length,
-              images.map((i) => i.sourceType)
+              group,
+              images.map((i) => i.fileName)
             ),
           },
-          ...images.map(toImageBlock),
+          /*
+           * Each image is preceded by its own label so the model can address
+           * a specific one in `regions`. The previous single-call version sent
+           * a bare comma-joined tag list with no binding to image order, which
+           * made per-image attribution impossible even in principle.
+           */
+          ...images.flatMap((img, i) => [
+            { type: 'text' as const, text: `Image ${i + 1}: ${img.fileName}` },
+            toImageBlock(img),
+          ]),
         ],
       },
     ],
@@ -182,12 +205,38 @@ export async function analyzePropertyImages(images: PropertyImage[]): Promise<As
    */
   const json = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(json);
+    return JSON.parse(json);
   } catch {
     throw new Error('Model response was not valid JSON');
   }
+}
 
-  return normalizeFindings(parsed);
+export async function analyzePropertyImages(images: PropertyImage[]): Promise<AssessmentFindings> {
+  if (!bedrockConfigured) {
+    throw new Error(
+      'AWS Bedrock is not configured. Add VITE_AWS_REGION, VITE_AWS_ACCESS_KEY_ID and ' +
+        'VITE_AWS_SECRET_ACCESS_KEY to your .env file.'
+    );
+  }
+  assertHasImages(images.length);
+
+  const { street, satellite } = splitBySource(images);
+
+  /*
+   * Concurrent, not sequential — the two passes are independent, and running
+   * them in series would double the wait for no benefit. A pass with no
+   * images is skipped entirely and its categories stay `analysed: false`.
+   */
+  const [streetRaw, satelliteRaw] = await Promise.all([
+    street.length > 0 ? runPass('street', street) : Promise.resolve(null),
+    satellite.length > 0 ? runPass('satellite', satellite) : Promise.resolve(null),
+  ]);
+
+  const passes: PassResult[] = [
+    { group: 'street', images: street, raw: streetRaw },
+    { group: 'satellite', images: satellite, raw: satelliteRaw },
+  ];
+
+  return mergePasses(passes);
 }

@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './http';
+
 export interface GeocodeResult {
   latitude: number;
   longitude: number;
@@ -11,31 +13,6 @@ export interface GeocodeResult {
  * geocoder instead of hammering the public one.
  */
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
-
-/**
- * Public endpoints go down and hang. Without a ceiling, a stalled request
- * leaves the caller spinning indefinitely with no way out.
- */
-export const REQUEST_TIMEOUT_MS = 15_000;
-
-export async function fetchWithTimeout(
-  url: string,
-  label: string,
-  timeoutMs = REQUEST_TIMEOUT_MS
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { signal: controller.signal });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s — the service may be unavailable.`);
-    }
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   const trimmed = address.trim();

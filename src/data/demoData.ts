@@ -190,7 +190,13 @@ export const DEMO_PROPERTIES: PropertyRecord[] = [
     longitude: -78.8658,
     waterDistrict: 'Region of Durham — Water Supply',
     serviceAccount: 'ACCT-41002-9',
-    propertyType: 'Single-family residential',
+    /*
+     * The one multi-residential parcel in the demo set. The client confirmed
+     * the programme covers "residential and multi-residential"; without an
+     * example the scope filter has nothing to demonstrate and the distinction
+     * reads as theoretical.
+     */
+    propertyType: 'Multi-unit residential (triplex)',
     yearBuilt: 1991,
     lotSizeAcres: 0.18,
     assessmentStatus: 'Assessed',
@@ -639,7 +645,37 @@ export const DASHBOARD_STATS = {
   customersIndustrial: 214,
   avgMonthlyBilling: 61.38,
   avgMonthlyBillingDelta: '+2.1% vs. last year',
+
+  /*
+   * Risk-rule telemetry. The three detection counts are how often each
+   * deterministic rule fired across the assessed portfolio, so they sum to
+   * MORE than `highRiskDetermined` — a property can trip two or three rules
+   * at once and is still one property.
+   */
+  privateWellsFound: 287,
+  privateWellsDelta: '23% of assessed',
+  multipleMeterDetections: 164,
+  multipleMetersDelta: '13% of assessed',
+  tankDetections: 402,
+  tankDetectionsDelta: '32% of assessed',
+  highRiskDetermined: 631,
+  highRiskDeterminedDelta: '51% of assessed',
+
+  /*
+   * Territory coverage. The programme's scope is residential and
+   * multi-residential only — the client assesses non-residential separately
+   * because it carries different hazards — so this is deliberately smaller
+   * than `activeCustomers`, which counts every connection including the
+   * commercial and industrial ones.
+   */
+  residentialProperties: 17204,
+  residentialPropertiesDelta: '16,108 single · 1,096 multi',
+  codeRed: 42,
+  codeRedDelta: 'dispatch within 10 days',
+  needsReview: 218,
+  needsReviewDelta: 'awaiting inspector determination',
 };
+
 
 /**
  * Assessments completed by customer class. Shares are of assessments, not of

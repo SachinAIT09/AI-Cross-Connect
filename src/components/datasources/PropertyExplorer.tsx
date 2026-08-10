@@ -15,6 +15,7 @@ import { SectionCard } from '../ui/SectionCard';
 import { AssessmentStatusBadge, RiskBadge, StatusBadge } from '../ui/StatusBadge';
 import type { Dataset, DatasetRow } from '../../types/dataSource';
 import { BILLING_RANGES, formatMoney, normalizeMeterSize } from '../../utils/billing';
+import { rankOf } from '../../utils/riskShared';
 import { exportServiceConnectionsAsCsv } from '../../services/exportServiceConnections';
 
 type SortKey =
@@ -46,7 +47,6 @@ const COLUMNS: { key: SortKey; label: string; className?: string }[] = [
 /** The four independent dropdown dimensions, ANDed with each other and the chip. */
 const ANY = 'any';
 
-const RISK_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
 
 /*
  * Hoisted, not inline.
@@ -194,7 +194,7 @@ export const PropertyExplorer = ({ dataset, onSelect }: PropertyExplorerProps) =
     // rather than copying the whole record list a second time.
     return filtered.sort((a, b) => {
       if (sortKey === 'riskTier') {
-        return ((RISK_RANK[a.riskTier ?? ''] ?? 0) - (RISK_RANK[b.riskTier ?? ''] ?? 0)) * dir;
+        return (rankOf(a.riskTier) - rankOf(b.riskTier)) * dir;
       }
       if (sortKey === 'totalMonthly') {
         // Numeric, and unbilled connections always sort last regardless of
