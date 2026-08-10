@@ -1,19 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
-import {
-  AlertTriangle,
-  Building2,
-  Check,
-  Cpu,
-  Database,
-  FileText,
-  Loader2,
-  Satellite,
-  ScanSearch,
-  ShieldAlert,
-  Car,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Check, Cpu, Database, Loader2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { PropertyRecord } from '../types/platform';
 import type { PropertyAssessment } from '../types/assessment';
@@ -40,81 +27,43 @@ interface StepDef {
 }
 
 /*
- * The pipeline, in source order.
+ * The pipeline. EVERY STEP HERE DOES REAL WORK.
  *
- * Presentation steps and working steps are interleaved so the sequence reads
- * as the assessment actually proceeds: registry first (it can settle Rule 1
- * without any imagery), then street view for meters, then satellite for tanks,
- * then the rule evaluation.
+ * This list used to have eight entries and six of them were `setTimeout`
+ * dwells with labels that claimed work: "Retrieving street-level imagery"
+ * fetched nothing, "Running tank detection" was an 800ms pause over findings
+ * that had already returned, and "Generating risk assessment" and "Preparing
+ * report" described work that happens synchronously elsewhere in the app. A
+ * client watching that sequence was watching a progress bar narrate a story.
  *
- * IMPORTANT: only the steps carrying `work` do anything. The vision model runs
- * two passes — street-level and aerial (see services/visionMerge) — but they
- * are issued CONCURRENTLY inside the single awaited `vision` step, so both
- * results land at the same moment. "Running tank detection" is therefore a
- * presentation stage over the aerial pass's already-returned findings, and is
- * labelled as analysis of them rather than as a second inference. Pacing one
- * await across two progress rows that each claim to be live inference would
- * misrepresent what the product does.
+ * They are removed rather than rewritten, because there was no honest label
+ * for a step that does nothing. What is left is the two operations this screen
+ * actually awaits — and the vision step is deliberately ONE row even though it
+ * runs two passes, because they are issued concurrently and land together.
+ * Splitting them across two rows that each claimed to be live inference is
+ * precisely the misrepresentation being removed.
+ *
+ * `dwell` remains, but only ever as a MINIMUM on-screen time for a step that is
+ * genuinely running — never as a substitute for one.
  */
 const STEPS: StepDef[] = [
   {
-    id: 'property',
-    label: 'Loading property',
-    detail: 'Resolving parcel, service account and system-of-record linkage',
-    icon: <Building2 size={16} />,
-    dwell: 600,
-  },
-  {
     id: 'registry',
-    label: 'Checking public well registry',
-    detail: 'Querying government groundwater records within one mile',
+    label: 'Checking the public well registry',
+    detail:
+      'Querying government groundwater records near the parcel, then determining whether any of them sit on this property',
     icon: <Database size={16} />,
     dwell: 900,
     work: 'registry',
     optional: true,
   },
   {
-    id: 'street',
-    label: 'Retrieving street-level imagery',
-    detail: 'Aligning curbside perspective with the service address',
-    icon: <Car size={16} />,
-    dwell: 650,
-  },
-  {
     id: 'vision',
-    label: 'Running AI meter detection',
-    detail: `${ANALYSIS_ENGINE_LABEL} — street-level and aerial review of the attached imagery`,
+    label: 'Analysing the attached imagery',
+    detail: `${ANALYSIS_ENGINE_LABEL} — street-level review for meters and assemblies, aerial review for tanks and wells, run together`,
     icon: <Cpu size={16} />,
     dwell: 1200,
     work: 'vision',
-  },
-  {
-    id: 'satellite',
-    label: 'Retrieving aerial imagery',
-    detail: 'Resolving the aerial tile for the parcel envelope',
-    icon: <Satellite size={16} />,
-    dwell: 700,
-  },
-  {
-    id: 'tanks',
-    label: 'Running tank detection',
-    detail: 'Reading storage-vessel findings from the vision result',
-    icon: <ScanSearch size={16} />,
-    dwell: 800,
-  },
-  {
-    id: 'risk',
-    label: 'Generating risk assessment',
-    detail: 'Evaluating the well, multiple-meter and tank rules',
-    icon: <ShieldAlert size={16} />,
-    dwell: 850,
-  },
-  {
-    id: 'report',
-    label: 'Preparing report',
-    detail: 'Drafting the determination narrative and recommendation',
-    icon: <FileText size={16} />,
-    dwell: 750,
   },
 ];
 

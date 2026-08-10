@@ -9,32 +9,36 @@ import { computeAccuracy } from '../utils/accuracy';
 import { COMPLETED_ASSESSMENTS } from './demoAssessments';
 
 /**
- * The reviewed-findings corpus behind the detection accuracy figures.
+ * SYNTHETIC DEVELOPMENT FIXTURE — NOT MEASURED DATA. NOT GROUND TRUTH.
  *
- * The dashboard's accuracy card used to render four literals. It now renders a
- * computation, and a computation needs adjudications to compute over. The five
- * completed assessments in ./demoAssessments carry only sixteen scored
- * categories between them — and all sixteen agree, which would put 100% on a
- * dashboard in front of a water utility. A perfect score is not a better
- * result than a credible one; it is a less believable one.
+ * ============================================================================
+ * NOTHING IN THIS FILE WAS OBSERVED. Every record, every inspector decision and
+ * every agreement or disagreement in it was authored to hit a target. The rates
+ * in the PLAN table below are inputs, not results: the false-positive and
+ * false-negative counts are chosen so the arithmetic comes out at roughly 92.5%
+ * overall. Computing a percentage from this and displaying it produces an
+ * invented figure with extra steps.
  *
- * So this file supplies a review history of the size a programme would actually
- * have accumulated, and the accuracy module measures the whole of it — this
- * corpus AND the completed assessments, so the card reports every adjudication
- * the application holds rather than a parallel set.
+ * It is therefore NOT WIRED TO ANY SCREEN. The dashboard cards that used to
+ * read from it — "AI Detection Accuracy" and the confusion breakdown — have
+ * been removed, and the dashboard now states plainly that accuracy is not yet
+ * measured. Establishing a real figure requires field-validated ground truth:
+ * determinations confirmed on site by a certified specialist.
  *
- * WHY NOT EXTEND COMPLETED_ASSESSMENTS: that array is the restore path
- * (App.tsx → storedAssessmentFor). A row whose propertyId matches nothing is
- * unreachable weight; a row whose id DOES match silently rewrites the
- * determination an inspector opens. Every row there also carries a registry
- * match with a per-provider caveat — a hundred more of those is a hundred
- * chances to put an untrue sentence on a screen. This file is read by one card.
+ * IF YOU ARE ABOUT TO IMPORT THIS INTO A COMPONENT, DON'T. It exists to
+ * exercise `computeAccuracy` during development, and for nothing else. Any
+ * number derived from it must never reach a screen, an export, a report or a
+ * client.
+ * ============================================================================
+ *
+ * Retained rather than deleted because `utils/accuracy.ts` is real code that
+ * needs a corpus to run against, and because the real harness — when it is
+ * built — will want the same shape with observed values in it.
  *
  * NOTHING HERE IS RANDOM. `Math.random` at module scope would mean the figures
- * changed between two loads of the same build, which is indefensible for a
- * number a utility might quote. Roles are assigned by fixed integer arithmetic
- * over the record index, so the composition is exactly the PLAN table below and
- * can be checked by reading it.
+ * changed between two loads of the same build. Roles are assigned by fixed
+ * integer arithmetic over the record index, so the composition is exactly the
+ * PLAN table below and can be checked by reading it.
  */
 
 interface CategoryPlan {
@@ -263,7 +267,8 @@ function buildCorpus(): ReviewedRecord[] {
  * completed assessments, so the accuracy card measures the same review history
  * an inspector can open and read.
  */
-export const REVIEWED_FINDINGS: readonly ReviewedRecord[] = [
+/** @deprecated Synthetic. Never render a figure derived from this. */
+export const SYNTHETIC_REVIEWED_FINDINGS: readonly ReviewedRecord[] = [
   ...COMPLETED_ASSESSMENTS.map((a) => ({
     id: a.propertyId,
     findings: a.findings,
@@ -288,7 +293,7 @@ if (import.meta.env.DEV) {
     meters: 0.91,
     backflowAssemblies: 0.89,
   };
-  const report = computeAccuracy(REVIEWED_FINDINGS);
+  const report = computeAccuracy(SYNTHETIC_REVIEWED_FINDINGS);
   for (const category of CATEGORIES) {
     const actual = report.byCategory[category].rate;
     if (actual === null || Math.abs(actual - expected[category]) > 0.001) {

@@ -1,5 +1,6 @@
 import {
   Activity,
+  Building2,
   ArrowRight,
   CalendarCheck,
   AlertTriangle,
@@ -19,25 +20,22 @@ import {
 } from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { useMemo } from 'react';
-import type { FindingCategory } from '../types/assessment';
-import { computeAccuracy, formatRate, leadingReason } from '../utils/accuracy';
-import { REVIEWED_FINDINGS } from '../data/validationSet';
 import { SectionCard } from '../components/ui/SectionCard';
 import { StatCard } from '../components/ui/StatCard';
-import { Sparkline } from '../components/ui/Sparkline';
 import { AssessmentStatusBadge, RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
 import { BarRow } from '../components/BarRow';
 import {
   CLASS_DISTRIBUTION,
-  DASHBOARD_STATS,
   DETECTION_BREAKDOWN,
   RECENT_ASSESSMENTS,
   REGISTRY_STATUS,
   RISK_DISTRIBUTION,
-  THROUGHPUT_TREND,
 } from '../data/demoData';
 import type { RiskTier } from '../types/platform';
 import { formatMoney } from '../utils/billing';
+import { summariseDashboard } from '../utils/dashboardStats';
+import type { PropertyRecord } from '../types/platform';
+import type { StoredAssessment } from '../data/demoAssessments';
 
 const TIER_COLOR: Record<RiskTier, string> = {
   LOW: 'var(--green)',
@@ -47,6 +45,16 @@ const TIER_COLOR: Record<RiskTier, string> = {
 };
 
 interface DashboardPageProps {
+  /**
+   * The loaded portfolio. Every figure on this page is derived from it.
+   *
+   * This page previously received no properties at all and rendered a module
+   * constant, so importing a dataset changed the queue and left the dashboard
+   * reporting a different utility's numbers.
+   */
+  properties: PropertyRecord[];
+  /** Determinations filed this session — the basis for the confirmed tallies. */
+  filedAssessments: Record<string, StoredAssessment>;
   /** Starts an assessment: opens the property lookup so a parcel can be chosen. */
   onNewAssessment: () => void;
   /** Navigates to the full review queue. */
@@ -54,30 +62,22 @@ interface DashboardPageProps {
   onOpenProperty: (propertyId: string) => void;
 }
 
-/*
- * Short labels for the accuracy bars. CATEGORY_LABELS is the canonical name
- * and rides along as the row tooltip; "Backflow Prevention Assemblies" set as
- * a bar label wraps the track onto two lines.
- */
-const ACCURACY_BAR_LABELS: Record<FindingCategory, string> = {
-  wells: 'Private wells',
-  meters: 'Multiple meters',
-  tanks: 'Storage tanks',
-  backflowAssemblies: 'Backflow assemblies',
-};
-
 export const DashboardPage = ({
+  properties,
+  filedAssessments,
   onNewAssessment,
   onViewAll,
   onOpenProperty,
 }: DashboardPageProps) => {
+  const stats = useMemo(
+    () => summariseDashboard(properties, filedAssessments),
+    [properties, filedAssessments]
+  );
   /*
    * Measured once per mount. The corpus is a module constant, so this never
    * needs to recompute — but the work is a full pass over every adjudicated
    * finding and does not belong in a render.
    */
-  const accuracy = useMemo(() => computeAccuracy(REVIEWED_FINDINGS), []);
-  const withheld = accuracy.overall.excluded.pending + accuracy.overall.excluded.field_visit;
 
   const totalRisk = RISK_DISTRIBUTION.reduce((n, r) => n + r.count, 0);
   const registriesOnline = REGISTRY_STATUS.filter((r) => r.online).length;
@@ -95,7 +95,7 @@ export const DashboardPage = ({
             </StatusBadge>
             <StatusBadge tone="neutral">Reporting period · July 2026</StatusBadge>
             <StatusBadge tone="warn">
-              {DASHBOARD_STATS.testsOverdue} assembly tests overdue
+              {stats.testsOverdue} assembly tests overdue
             </StatusBadge>
           </>
         }
@@ -107,95 +107,85 @@ export const DashboardPage = ({
         }
       />
 
-      {/* ---------------------------- KPI row ---------------------------- */}
+      {/* ---------------------------- KPI row ----------------------------
+          Every tile below is computed from `properties` and the determinations
+          filed this session. Tiles that used to carry month-over-month deltas
+          no longer do: the app holds no history, so those figures could only
+          ever have been decoration. An empty portfolio shows zeros. */}
       <div className="stat-grid">
         <StatCard
-          label="Total Assessments"
-          value={DASHBOARD_STATS.totalAssessments.toLocaleString()}
-          delta={`${DASHBOARD_STATS.totalDelta} vs. last month`}
-          deltaTone="up"
-          icon={<ClipboardList size={16} />}
-          help="All assessments recorded in the programme to date."
-          chart={<Sparkline values={THROUGHPUT_TREND} label="Weekly assessment throughput" />}
-        />
-        <StatCard
-          label="Pending Reviews"
-          value={DASHBOARD_STATS.pendingReviews}
-          delta={DASHBOARD_STATS.pendingDelta}
+          label="Properties assessed"
+          value={stats.assessed.toLocaleString()}
+          delta={`of ${stats.totalProperties.toLocaleString()} in the portfolio`}
           deltaTone="flat"
-          tone="warn"
+          icon={<ClipboardList size={16} />}
+          help="Properties carrying a risk tier — i.e. assessed at least once."
+        />
+        <StatCard
+          label="Awaiting review"
+          value={stats.needsReview.toLocaleString()}
+          delta={stats.needsReview > 0 ? 'No determination filed yet' : 'Nothing outstanding'}
+          deltaTone="flat"
+          tone={stats.needsReview > 0 ? 'warn' : 'ok'}
           icon={<Activity size={16} />}
-          help="Assessments where the AI has run but no specialist determination has been filed."
+          help="Assessed, but no specialist determination has been filed."
         />
         <StatCard
-          label="High Risk — Open"
-          value={DASHBOARD_STATS.highRiskProperties}
-          delta={DASHBOARD_STATS.highRiskDelta}
-          deltaTone="up"
-          tone="danger"
+          label="High risk — open"
+          value={stats.highRiskOpen.toLocaleString()}
+          delta={stats.codeRed > 0 ? `${stats.codeRed} code red` : 'None code red'}
+          deltaTone="flat"
+          tone={stats.highRiskOpen > 0 ? 'danger' : 'ok'}
           icon={<ShieldAlert size={16} />}
-          help="Properties scored HIGH or CRITICAL by the risk engine and awaiting field action."
+          help="Scored HIGH or CRITICAL and awaiting field action."
         />
-        {/*
-          This slot previously held an "AI Accuracy 94.2%" tile. It was an
-          invented figure in the largest type on the page — nothing in this
-          system measures model accuracy, and a number like that gets quoted
-          back at you. Replaced with throughput, which is real programme
-          reporting and needs no defending.
-        */}
         <StatCard
-          label="Assessments This Month"
-          value={DASHBOARD_STATS.assessmentsThisMonth}
-          delta={DASHBOARD_STATS.monthDelta}
-          deltaTone="up"
+          label="Determinations filed"
+          value={stats.determinationsFiled.toLocaleString()}
+          delta="Signed by a specialist this session"
+          deltaTone="flat"
           icon={<CalendarCheck size={16} />}
-          help="Determinations filed in the current reporting period."
-          chart={<Sparkline values={THROUGHPUT_TREND} label="Weekly throughput" />}
+          help="Assessments an inspector has reviewed and filed."
         />
       </div>
 
-      {/*
-        Customer base, from the utility billing extract. A second row rather
-        than an eight-wide grid: the row above is the programme's operational
-        health, this one is who the programme serves, and merging them would
-        bury both. Neutral tone throughout — none of these are alarm metrics.
-      */}
       <div className="stat-grid">
         <StatCard
-          label="Total Active Customers"
-          value={DASHBOARD_STATS.activeCustomers.toLocaleString()}
-          delta={DASHBOARD_STATS.activeCustomersDelta}
-          deltaTone="up"
-          icon={<Users size={16} />}
-          help="Active service connections in the billing system."
-        />
-        <StatCard
           label="Residential"
-          value={DASHBOARD_STATS.customersResidential.toLocaleString()}
-          delta={`${Math.round(
-            (DASHBOARD_STATS.customersResidential / DASHBOARD_STATS.activeCustomers) * 100
-          )}% of connections`}
+          value={stats.residentialProperties.toLocaleString()}
+          delta="Single-family, in programme scope"
           deltaTone="flat"
           icon={<Home size={16} />}
-          help="Connections billed on a residential rate class — the programme's primary population."
         />
         <StatCard
-          label="Commercial & Industrial"
-          value={(
-            DASHBOARD_STATS.customersCommercial + DASHBOARD_STATS.customersIndustrial
-          ).toLocaleString()}
-          delta={`${DASHBOARD_STATS.customersCommercial.toLocaleString()} commercial · ${DASHBOARD_STATS.customersIndustrial} industrial`}
+          label="Multi-residential"
+          value={stats.multiResidentialProperties.toLocaleString()}
+          delta="Duplex and above"
+          deltaTone="flat"
+          icon={<Building2 size={16} />}
+        />
+        <StatCard
+          label="Out of programme scope"
+          value={stats.outOfScopeProperties.toLocaleString()}
+          delta="Commercial and industrial"
           deltaTone="flat"
           icon={<Factory size={16} />}
-          help="Non-residential connections. Shown together because the industrial count is small enough that its own tile would read as noise."
+          help="Assessed under a separate programme; shown for context."
         />
         <StatCard
-          label="Average Monthly Billing"
-          value={formatMoney(DASHBOARD_STATS.avgMonthlyBilling)}
-          delta={DASHBOARD_STATS.avgMonthlyBillingDelta}
-          deltaTone="up"
+          label="Average monthly billing"
+          value={
+            stats.averageMonthlyBilling === null
+              ? 'No data'
+              : formatMoney(stats.averageMonthlyBilling)
+          }
+          delta={
+            stats.averageMonthlyBilling === null
+              ? 'No billing records loaded'
+              : 'Mean across accounts carrying a charge'
+          }
+          deltaTone="flat"
           icon={<Receipt size={16} />}
-          help="Mean total monthly bill across active connections, as billed by the utility."
         />
       </div>
 
@@ -207,8 +197,8 @@ export const DashboardPage = ({
       <div className="stat-grid">
         <StatCard
           label="High Risk Determinations"
-          value={DASHBOARD_STATS.highRiskDetermined.toLocaleString()}
-          delta={DASHBOARD_STATS.highRiskDeterminedDelta}
+          value={stats.highRiskOpen.toLocaleString()}
+          delta={'Scored HIGH or CRITICAL'}
           deltaTone="flat"
           tone="danger"
           icon={<ShieldAlert size={16} />}
@@ -216,24 +206,24 @@ export const DashboardPage = ({
         />
         <StatCard
           label="Private Wells Found"
-          value={DASHBOARD_STATS.privateWellsFound.toLocaleString()}
-          delta={DASHBOARD_STATS.privateWellsDelta}
+          value={stats.wellsConfirmed.toLocaleString()}
+          delta={'Confirmed by an inspector'}
           deltaTone="flat"
           icon={<Waves size={16} />}
           help="Rule 1 — on-parcel well from the public registry, a permit on file, or imagery."
         />
         <StatCard
           label="Multiple Meter Detections"
-          value={DASHBOARD_STATS.multipleMeterDetections.toLocaleString()}
-          delta={DASHBOARD_STATS.multipleMetersDelta}
+          value={stats.multipleMetersConfirmed.toLocaleString()}
+          delta={'Confirmed by an inspector'}
           deltaTone="flat"
           icon={<Gauge size={16} />}
           help="Rule 2 — more than one metered service identified."
         />
         <StatCard
           label="Tank Detections"
-          value={DASHBOARD_STATS.tankDetections.toLocaleString()}
-          delta={DASHBOARD_STATS.tankDetectionsDelta}
+          value={stats.tanksConfirmed.toLocaleString()}
+          delta={'Confirmed by an inspector'}
           deltaTone="flat"
           icon={<Container size={16} />}
           help="Rule 3 — above-ground water storage vessel identified in satellite imagery."
@@ -248,16 +238,16 @@ export const DashboardPage = ({
       <div className="stat-grid">
         <StatCard
           label="Total Residential Properties"
-          value={DASHBOARD_STATS.residentialProperties.toLocaleString()}
-          delta={DASHBOARD_STATS.residentialPropertiesDelta}
+          value={stats.residentialProperties.toLocaleString()}
+          delta={'In programme scope'}
           deltaTone="flat"
           icon={<Home size={16} />}
           help="Residential and multi-residential parcels in the service territory — the programme's scope."
         />
         <StatCard
           label="Code Red"
-          value={DASHBOARD_STATS.codeRed.toLocaleString()}
-          delta={DASHBOARD_STATS.codeRedDelta}
+          value={stats.codeRed.toLocaleString()}
+          delta={'Highest triage priority'}
           deltaTone="down"
           tone="danger"
           icon={<ShieldAlert size={16} />}
@@ -265,8 +255,8 @@ export const DashboardPage = ({
         />
         <StatCard
           label="Needs Review"
-          value={DASHBOARD_STATS.needsReview.toLocaleString()}
-          delta={DASHBOARD_STATS.needsReviewDelta}
+          value={stats.needsReview.toLocaleString()}
+          delta={'Awaiting a determination'}
           deltaTone="flat"
           tone="warn"
           icon={<AlertTriangle size={16} />}
@@ -274,9 +264,9 @@ export const DashboardPage = ({
         />
         <StatCard
           label="Assessment Progress"
-          value={`${Math.round((DASHBOARD_STATS.totalAssessments / DASHBOARD_STATS.residentialProperties) * 100)}%`}
+          value={stats.assessedShare === null ? 'No data' : `${Math.round(stats.assessedShare * 100)}%`}
           suffix="of territory"
-          delta={`${DASHBOARD_STATS.totalAssessments.toLocaleString()} of ${DASHBOARD_STATS.residentialProperties.toLocaleString()} assessed`}
+          delta={`${stats.assessed.toLocaleString()} of ${stats.totalProperties.toLocaleString()} assessed`}
           deltaTone="up"
           icon={<Target size={16} />}
           help="Share of in-scope properties with a filed determination this programme year."
@@ -370,63 +360,38 @@ export const DashboardPage = ({
           </p>
         </SectionCard>
 
-        {/* ---------------------- Detection accuracy ---------------------- */}
+        {/* ------------------ Detection accuracy: NOT MEASURED ------------------ */}
         {/*
-          Computed, not asserted. Every figure here comes from computeAccuracy()
-          over the review history — what the model claimed about a category
-          against what the specialist determined. The card used to render four
-          literals under a subtitle claiming they had been measured; the
-          subtitle is now literally what the number is.
+          THERE IS NO ACCURACY NUMBER ON THIS PAGE, DELIBERATELY.
+
+          This slot held "AI Detection Accuracy — 92.5% across 400 reviewed
+          findings". The computation was real, but it ran over
+          data/validationSet.ts, a synthetic fixture whose own header declares
+          the rates it was built to produce. A figure computed from invented
+          adjudications is an invented figure with extra steps, and it is
+          exactly the kind of number a utility quotes to a regulator.
+
+          The slot above this one already records that an "AI Accuracy 94.2%"
+          tile was removed for the same reason. Replacing that literal with a
+          computation over a fixture repeated the mistake in a form that was
+          harder to spot. No replacement number is offered here, from any
+          source, until field-validated ground truth exists.
         */}
         <SectionCard
-          title="AI Detection Accuracy"
-          subtitle={`Agreement between the AI assessment and the inspector's determination, across ${accuracy.overall.scored.toLocaleString()} reviewed findings`}
+          title="Detection accuracy"
+          subtitle="Not yet measured"
           icon={<Target size={16} />}
         >
-          <div className="bars">
-            <BarRow
-              label="Overall"
-              title={`${accuracy.overall.agreed} of ${accuracy.overall.scored} reviewed findings agreed`}
-              percent={(accuracy.overall.rate ?? 0) * 100}
-              value={formatRate(accuracy.overall.rate, 1)}
-              narrow
-            />
-            {/* Iterate the report's own order: a fifth category can never be
-                silently dropped from the one card that reports performance. */}
-            {accuracy.order.map((category) => {
-              const row = accuracy.byCategory[category];
-              return (
-                <BarRow
-                  key={category}
-                  label={ACCURACY_BAR_LABELS[category]}
-                  title={`${row.label} — ${row.agreed} of ${row.scored} reviewed findings agreed`}
-                  percent={(row.rate ?? 0) * 100}
-                  value={formatRate(row.rate, 0)}
-                  narrow
-                />
-              );
-            })}
-          </div>
-
-          <div className="minigrid">
-            <div>
-              <span className="minigrid-v mono">{accuracy.overall.scored.toLocaleString()}</span>
-              <span className="minigrid-k">Findings scored</span>
-            </div>
-            <div>
-              <span className="minigrid-v mono">{formatRate(accuracy.overall.meanConfidence, 0)}</span>
-              <span className="minigrid-k">Avg. confidence</span>
-            </div>
-            <div>
-              <span className="minigrid-v mono">{withheld.toLocaleString()}</span>
-              <span className="minigrid-k">Awaiting review or field-referred</span>
-            </div>
-          </div>
-
-          <p className="scard-note">
-            Findings awaiting a determination, referred for a site visit, or whose assessment has
-            since changed are excluded — an abstention is not an incorrect answer. Confidence is the
-            assessment&rsquo;s own certainty in what it reported and is not a measure of accuracy.
+          <p className="scard-prose">
+            This programme does not yet have a measured accuracy rate. Establishing one requires
+            field-validated ground truth — determinations confirmed on site by a certified
+            specialist, against which the assessment&rsquo;s findings can be scored.
+          </p>
+          <p className="scard-prose">
+            Until that exists, the honest figure is none. Per-detector precision and recall will be
+            reported here once a validated sample has been collected; a single blended
+            &ldquo;accuracy&rdquo; percentage would in any case be the wrong measure for a screen
+            where the conditions being looked for are rare.
           </p>
         </SectionCard>
 
@@ -476,60 +441,19 @@ export const DashboardPage = ({
           </ul>
         </SectionCard>
 
-        {/* ------------------ Accuracy, attributed ------------------ */}
         {/*
-          The evidence behind the headline rate. A bare "92.5%" is a claim; a
-          confusion breakdown attributable to the inspector's own structured
-          reason codes is something a utility can interrogate. This is what
-          makes the accuracy figure demonstrated rather than asserted.
+          THE "WHERE THE ASSESSMENT AND THE INSPECTOR DISAGREED" TABLE WAS REMOVED.
+
+          It presented a per-category confusion breakdown — scored, agreed,
+          reported-in-error, missed, leading reason — as the evidence behind the
+          accuracy rate. Every cell came from data/validationSet.ts, whose
+          false-positive and false-negative counts are authored to produce a
+          target rate. A confusion matrix over invented adjudications is more
+          persuasive than a bare percentage and no more true, which makes it the
+          more dangerous of the two.
+
+          It returns when there is a field-validated sample to build it from.
         */}
-        <SectionCard
-          title="Where the Assessment and the Inspector Disagreed"
-          subtitle="Every scored finding, split by how it was wrong"
-          icon={<Target size={16} />}
-          className="dash-wide"
-        >
-          <div className="tablewrap">
-            <table className="dt dt-rows">
-              <thead>
-                <tr>
-                  <th>Asset category</th>
-                  <th>Scored</th>
-                  <th>Agreed</th>
-                  <th title="Reported by the assessment, determined absent by the inspector">
-                    Reported in error
-                  </th>
-                  <th title="Confirmed present by the inspector, not reported by the assessment">
-                    Missed
-                  </th>
-                  <th>Leading reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accuracy.order.map((category) => {
-                  const row = accuracy.byCategory[category];
-                  return (
-                    <tr key={category}>
-                      <td>{row.label}</td>
-                      <td className="mono">{row.scored}</td>
-                      <td className="mono">
-                        {row.agreed} · {formatRate(row.rate, 0)}
-                      </td>
-                      <td className="mono">{row.falsePositive}</td>
-                      <td className="mono">{row.falseNegative}</td>
-                      <td>{leadingReason(accuracy, category) ?? '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="scard-note">
-            A reported-in-error finding costs an inspector a review; a missed one is the failure
-            that matters, because nothing downstream asks the question again. Reasons are the
-            inspector&rsquo;s own structured codes, so the tally can be acted on rather than only read.
-          </p>
-        </SectionCard>
 
         {/* ---------------------- Detection mix ---------------------- */}
         <SectionCard
@@ -552,16 +476,16 @@ export const DashboardPage = ({
           </div>
           <div className="minigrid">
             <div>
-              <span className="minigrid-v mono">{DASHBOARD_STATS.reassessmentsDue}</span>
-              <span className="minigrid-k">Re-assessments due</span>
+              <span className="minigrid-v mono">{stats.notAssessed.toLocaleString()}</span>
+              <span className="minigrid-k">Never assessed</span>
             </div>
             <div>
-              <span className="minigrid-v mono">{DASHBOARD_STATS.avgReviewMinutes}m</span>
-              <span className="minigrid-k">Avg. review time</span>
+              <span className="minigrid-v mono">{stats.testsOverdue.toLocaleString()}</span>
+              <span className="minigrid-k">Assembly tests overdue</span>
             </div>
             <div>
-              <span className="minigrid-v mono">{DASHBOARD_STATS.inspectorsActive}</span>
-              <span className="minigrid-k">Active inspectors</span>
+              <span className="minigrid-v mono">{stats.determinationsFiled.toLocaleString()}</span>
+              <span className="minigrid-k">Determinations filed</span>
             </div>
           </div>
         </SectionCard>

@@ -953,6 +953,8 @@ function App() {
 
         {stage === 'dashboard' && (
           <DashboardPage
+            properties={properties}
+            filedAssessments={filedAssessments}
             // "New Assessment" opens the property lookup — an assessment starts
             // by choosing a parcel, which then lands on Property Overview (step
             // 1 of the spine). Previously this just navigated to the queue,
