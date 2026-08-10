@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { describeRecordCount } from '../services/wellDataset';
 import { clsx } from 'clsx';
 import {
   ArrowRight,
@@ -25,14 +26,13 @@ import { reconcileAll } from '../utils/reconcile';
 import type { RiskResult } from '../utils/risk';
 import type { AssessmentSummary } from '../utils/summary';
 import type {
-  AssessmentFindings,
   Decision,
   FindingCategory,
   PropertyAssessment,
 } from '../types/assessment';
 import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { WellDatasetProvider } from '../services/wellDataset';
-import { VISION_MODEL_LABEL } from '../services/vision';
+import { ANALYSIS_ENGINE_LABEL } from '../services/vision';
 
 type TabId = 'detections' | 'review' | 'records' | 'registry' | 'history';
 
@@ -61,7 +61,6 @@ interface AssessmentPageProps {
   onWellProviderChange: (key: string) => void;
   onLookupWells: () => void;
   onRunAnalysis: () => void;
-  onUpdateFindings: (findings: AssessmentFindings) => void;
   onDecideCategory: (
     category: FindingCategory,
     status: Decision,
@@ -89,7 +88,6 @@ export const AssessmentPage = ({
   onWellProviderChange,
   onLookupWells,
   onRunAnalysis,
-  onUpdateFindings,
   onDecideCategory,
   onUndoCategory,
   onReviewNoteChange,
@@ -111,7 +109,7 @@ export const AssessmentPage = ({
     <>
       <PageHeader
         crumbs={[
-          { label: 'Dashboard', onClick: onHome },
+          { label: 'Assessment Queue', onClick: onHome },
           { label: property.address },
           { label: 'Assessment Review' },
         ]}
@@ -121,7 +119,7 @@ export const AssessmentPage = ({
           <>
             <StatusBadge tone="ai">
               <Sparkles size={12} />
-              {VISION_MODEL_LABEL}
+              {ANALYSIS_ENGINE_LABEL}
             </StatusBadge>
             <StatusBadge tone={allDecided ? 'ok' : 'warn'}>
               {decided} of {categories.length} categories reviewed
@@ -129,7 +127,7 @@ export const AssessmentPage = ({
             {assessment.wellMatch && (
               <StatusBadge tone="neutral">
                 <Waves size={12} />
-                {assessment.wellMatch.recordCount} registry record(s)
+                {describeRecordCount(assessment.wellMatch)}
               </StatusBadge>
             )}
           </>
@@ -141,7 +139,7 @@ export const AssessmentPage = ({
               className="btn btn-ghost"
               onClick={onRunAnalysis}
               disabled={analysing || assessment.images.length === 0}
-              title="Re-run the vision model. Existing inspector decisions are preserved."
+              title="Run the image analysis again. Existing inspector decisions are preserved."
             >
               {analysing ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />}
               {analysing ? 'Re-analysing…' : 'Re-run analysis'}
@@ -182,7 +180,7 @@ export const AssessmentPage = ({
       */}
       <div className="assess-layout">
         <div className="assess-main">
-          <AiSummaryCard summary={summary} modelLabel={VISION_MODEL_LABEL} generatedAt={analysedAt} />
+          <AiSummaryCard summary={summary} generatedAt={analysedAt} />
 
       {/*
         REMOVED: a five-tile KPI strip.
@@ -225,7 +223,7 @@ export const AssessmentPage = ({
       {tab === 'detections' && (
         <SectionCard
           title="Image Detection View"
-          subtitle="Attached imagery with the assets the model reported"
+          subtitle="Attached imagery with the assets the assessment reported"
           icon={<ScanSearch size={16} />}
         >
           <AnnotatedImageGrid
@@ -239,7 +237,7 @@ export const AssessmentPage = ({
       {tab === 'review' && (
         <SectionCard
           title="AI Findings & Inspector Decision"
-          subtitle="The model's assertion on the left, your determination on the right"
+          subtitle="What the assessment reported, and your determination on each"
           icon={<ClipboardCheck size={16} />}
         >
           <ReviewForm
@@ -247,7 +245,6 @@ export const AssessmentPage = ({
             cis={property.cis}
             customer={property.customer}
             billing={property.billing}
-            onUpdateFindings={onUpdateFindings}
             onDecideCategory={onDecideCategory}
             onUndoCategory={onUndoCategory}
             onReviewNoteChange={onReviewNoteChange}
@@ -258,7 +255,7 @@ export const AssessmentPage = ({
       {tab === 'records' && (
         <SectionCard
           title="System of Record Reconciliation"
-          subtitle="Meters and assemblies are utility assets — the model is a second observer, not the source of truth"
+          subtitle="Meters and assemblies are utility assets — the AI assessment is a second observer, not the source of truth"
           icon={<Database size={16} />}
         >
           <div className="reconlist">
@@ -292,7 +289,7 @@ export const AssessmentPage = ({
           </div>
           <p className="scard-note">
             The utility already knows how many meters are on this account and whether an assembly is
-            permitted. What the model adds here is disagreement — and a disagreement usually means an
+            permitted. What the assessment adds here is disagreement — and a disagreement usually means an
             unrecorded connection.
           </p>
         </SectionCard>
@@ -344,7 +341,7 @@ export const AssessmentPage = ({
             </div>
           )}
           {assessment.wellMatch ? (
-            <WellMatchPanel match={assessment.wellMatch} />
+            <WellMatchPanel match={assessment.wellMatch} containment={assessment.containment} />
           ) : (
             <div className="emptystate">
               <Waves size={26} />

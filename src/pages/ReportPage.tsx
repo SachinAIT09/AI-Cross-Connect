@@ -1,6 +1,17 @@
 import { useState } from 'react';
+import { DEFAULT_RADIUS_LABEL, describeRecordCount } from '../services/wellDataset';
 import { clsx } from 'clsx';
-import { Download, FileCheck, FileJson, FileText, Mail, Printer, ShieldAlert } from 'lucide-react';
+import {
+  Download,
+  FileCheck,
+  FileJson,
+  FileText,
+  Loader2,
+  Mail,
+  Printer,
+  Share2,
+  ShieldAlert,
+} from 'lucide-react';
 import { PageHeader } from '../components/layout/PageHeader';
 import { RiskGauge } from '../components/ui/RiskGauge';
 import { RiskBadge, StatusBadge } from '../components/ui/StatusBadge';
@@ -9,12 +20,17 @@ import { CATEGORY_LABELS, DECISION_LABELS, isReviewStale, reasonLabel } from '..
 import type { FindingCategory, PropertyAssessment } from '../types/assessment';
 import type { HistoryEntry, PropertyRecord } from '../types/platform';
 import type { RiskResult } from '../utils/risk';
+import { RiskIndicatorsPanel } from '../components/RiskIndicatorsPanel';
 import type { AssessmentSummary } from '../utils/summary';
 import { formatDistance } from '../utils/distance';
 import { feesTotal, formatMoney } from '../utils/billing';
-import { VISION_MODEL_LABEL } from '../services/vision';
+import { ANALYSIS_ENGINE_LABEL } from '../services/vision';
+import type { IntegrationReceipt, IntegrationTargetKey } from '../services/integrations';
+import { INTEGRATION_TARGETS, INTEGRATION_TARGET_KEYS } from '../services/integrations';
+import { IntegrationError } from '../services/integrationError';
 import { BillingFeeTable } from '../components/CustomerBillingPanel';
 import { CURRENT_INSPECTOR } from '../data/demoData';
+import { evaluateReviewGate } from '../utils/reviewGate';
 
 interface ReportPageProps {
   property: PropertyRecord;
@@ -28,9 +44,31 @@ interface ReportPageProps {
   /** Whether this determination has been committed to the property record. */
   filed: boolean;
   onFile: () => void;
+  /** Transmits the determination. Rejects with IntegrationError on failure. */
+  onSendTo: (target: IntegrationTargetKey) => Promise<IntegrationReceipt>;
   /** Back to the review queue, for the breadcrumb trail. */
   onHome: () => void;
 }
+
+/**
+ * The handoff is a four-state machine, not a boolean.
+ *
+ * The previous version set a string to render a notice saying nothing had been
+ * sent. Now something is actually sent, so the UI has to be able to say it is
+ * in flight, that it succeeded with the receiving system's own status, or that
+ * it failed and can be retried.
+ */
+type HandoffState =
+  | { phase: 'idle' }
+  | { phase: 'sending'; target: IntegrationTargetKey }
+  | { phase: 'sent'; target: IntegrationTargetKey; receipt: IntegrationReceipt }
+  | {
+      phase: 'failed';
+      target: IntegrationTargetKey;
+      message: string;
+      status: number | null;
+      detail: string | null;
+    };
 
 type OutputTab = 'determination' | 'notice';
 
@@ -45,8 +83,17 @@ export const ReportPage = ({
   onExportCsv,
   filed,
   onFile,
+  onSendTo,
   onHome,
 }: ReportPageProps) => {
+  /*
+   * Unreviewed determinations cannot be exported or transmitted.
+   *
+   * The services enforce this by throwing, so this is presentation: the control
+   * is disabled and SAYS WHY, rather than failing when pressed.
+   */
+  const gate = evaluateReviewGate(assessment.aiFindings, assessment.reviews);
+
   const [output, setOutput] = useState<OutputTab>('determination');
 
   const findings = assessment.aiFindings;
@@ -56,6 +103,63 @@ export const ReportPage = ({
   const issuedDate = new Date().toLocaleDateString();
 
   const nearestRecord = assessment.wellMatch?.records.find((r) => r.distanceMeters !== undefined);
+
+  /*
+   * Source analysis (section 5). Imagery is tagged by source type at upload,
+   * so street-view and satellite counts are real rather than assumed — a run
+   * with no satellite tile must not claim a satellite analysis took place.
+   */
+  /*
+   * Counted from the pass that ran, not from the upload tags.
+   *
+   * Filtering `images` on `sourceType === 'street_view'` excluded drive-by
+   * photographs — which `groupForSource` routes INTO the street-level pass —
+   * so an assessment analysed entirely from field photos reported "No
+   * street-view imagery supplied" while its meter findings sat two sections
+   * above.
+   */
+  const streetViewCount = assessment.images.filter(
+    (i) => i.sourceType === 'street_view' || i.sourceType === 'drive_by'
+  ).length;
+  const satelliteCount = assessment.images.filter((i) => i.sourceType === 'satellite').length;
+  const streetAnalysed = findings?.meters.analysed ?? false;
+  const satelliteAnalysed = findings?.tanks.analysed ?? false;
+
+  /*
+   * The count is a detail of the pass, not evidence that it ran — and it is
+   * routinely zero for a restored determination, because stored assessments
+   * archive their findings rather than the base64 imagery (see demoAssessments).
+   * Printing it unconditionally produced "0 street-level image(s) · One meter
+   * visible in street-level imagery": a report contradicting itself inside a
+   * single line. When there is no live image record, the pass is reported as
+   * having run against archived imagery, which is what actually happened.
+   */
+  const imageClause = (count: number, kind: string) =>
+    count > 0 ? `${count} ${kind} image(s)` : 'Archived imagery';
+  const meterRule = risk.rules.find((r) => r.id === 'multiple-meters');
+  const tankRule = risk.rules.find((r) => r.id === 'storage-tank');
+  const meterFinding = meterRule?.evidence ?? 'Not analysed';
+  const tankFinding = tankRule?.evidence ?? 'Not analysed';
+
+  const [handoff, setHandoff] = useState<HandoffState>({ phase: 'idle' });
+
+  const sendTo = async (target: IntegrationTargetKey) => {
+    setHandoff({ phase: 'sending', target });
+    try {
+      const receipt = await onSendTo(target);
+      setHandoff({ phase: 'sent', target, receipt });
+    } catch (err) {
+      // The receiving system's own status and body are what make a rejection
+      // diagnosable; a bare "failed" sends the inspector to a support queue.
+      setHandoff({
+        phase: 'failed',
+        target,
+        message: err instanceof Error ? err.message : 'The handoff could not be completed.',
+        status: err instanceof IntegrationError ? err.status : null,
+        detail: err instanceof IntegrationError ? err.detail : null,
+      });
+    }
+  };
   const inspectorNotes = categories
     .map((c) => ({ category: c, note: assessment.reviews[c].note.trim() }))
     .filter((n) => n.note.length > 0);
@@ -65,7 +169,7 @@ export const ReportPage = ({
       <div className="no-print">
         <PageHeader
           crumbs={[
-            { label: 'Dashboard', onClick: onHome },
+            { label: 'Assessment Queue', onClick: onHome },
             { label: property.address },
             { label: 'Determination' },
           ]}
@@ -80,15 +184,32 @@ export const ReportPage = ({
               ) : (
                 <StatusBadge tone="ai">Preview — not yet filed</StatusBadge>
               )}
+              {assessment.handoffs.map((h) => (
+                <StatusBadge key={`${h.target}-${h.sentAt}`} tone="ok">
+                  Sent to {h.targetLabel} · {new Date(h.sentAt).toLocaleTimeString()}
+                </StatusBadge>
+              ))}
             </>
           }
           actions={
             <>
-              <button type="button" className="btn btn-ghost" onClick={onExportJson}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportJson}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
                 <FileJson size={15} />
                 Export JSON
               </button>
-              <button type="button" className="btn btn-ghost" onClick={onExportCsv}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportCsv}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
                 <Download size={15} />
                 Export CSV
               </button>
@@ -107,6 +228,35 @@ export const ReportPage = ({
                 it — so a completed assessment never reached the work queue,
                 the status hubs or the determinations list.
               */}
+              {/*
+                Driven from the registry, not two hardcoded blocks — the same
+                reason the CSV iterates CATEGORY_LABELS. A target with no
+                endpoint configured stays disabled and says why, exactly as the
+                imagery buttons do.
+              */}
+              {INTEGRATION_TARGET_KEYS.map((key) => {
+                const spec = INTEGRATION_TARGETS[key];
+                const sending = handoff.phase === 'sending' && handoff.target === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => void sendTo(key)}
+                    disabled={!spec.configured || !gate.passed || handoff.phase === 'sending'}
+                    title={
+                      !spec.configured
+                        ? spec.unconfiguredReason
+                        : !gate.passed
+                          ? (gate.reason ?? undefined)
+                          : `Send this determination to ${spec.label}`
+                    }
+                  >
+                    {sending ? <Loader2 size={15} className="spin" /> : <Share2 size={15} />}
+                    {sending ? `Sending to ${spec.label}…` : `Send to ${spec.label}`}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 className="btn btn-primary btn-lg"
@@ -153,6 +303,93 @@ export const ReportPage = ({
           Customer Notice
         </button>
       </div>
+
+      {handoff.phase === 'sending' && (
+        <div className="notice notice-info no-print">
+          <Loader2 size={16} className="spin" />
+          <div>
+            <strong>Sending determination to {INTEGRATION_TARGETS[handoff.target].label}…</strong>
+            <div>Transmitting the full determination record, including inspector decisions.</div>
+          </div>
+        </div>
+      )}
+
+      {handoff.phase === 'sent' && (
+        <div className="notice notice-ok no-print">
+          <FileCheck size={16} />
+          <div>
+            <strong>
+              Sent to {handoff.receipt.targetLabel} ·{' '}
+              {new Date(handoff.receipt.sentAt).toLocaleTimeString()} · HTTP{' '}
+              {handoff.receipt.httpStatus}
+            </strong>
+            <div>
+              {handoff.receipt.referenceId
+                ? `${handoff.receipt.targetLabel} accepted the determination and returned reference ${handoff.receipt.referenceId}.`
+                : `${handoff.receipt.targetLabel} accepted the determination. No reference identifier was returned.`}
+            </div>
+            {/* The receiving system's own words. Evidence that something
+                crossed the wire, not a claim that it did. */}
+            {handoff.receipt.responseSnippet && (
+              <div className="mono handoff-response">{handoff.receipt.responseSnippet}</div>
+            )}
+            <div className="btnrow">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setHandoff({ phase: 'idle' })}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {handoff.phase === 'failed' && (
+        <div className="notice notice-danger no-print" role="alert">
+          <ShieldAlert size={16} />
+          <div>
+            <strong>
+              {INTEGRATION_TARGETS[handoff.target].label} handoff failed
+              {handoff.status !== null ? ` · HTTP ${handoff.status}` : ''}
+            </strong>
+            <div>{handoff.message}</div>
+            {handoff.detail && <div className="mono handoff-response">{handoff.detail}</div>}
+            <div>
+              The determination is unchanged and can be sent again. Export JSON carries the same
+              record if it needs to be delivered by hand.
+            </div>
+            <div className="btnrow">
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => void sendTo(handoff.target)}
+              >
+                <Share2 size={15} />
+                Retry
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={onExportJson}
+                disabled={!gate.passed}
+                title={gate.reason ?? undefined}
+              >
+                <FileJson size={15} />
+                Export determination (JSON)
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setHandoff({ phase: 'idle' })}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {output === 'notice' && (
         <CustomerNotice
@@ -318,9 +555,50 @@ export const ReportPage = ({
           </p>
         </section>
 
-        {/* 4 — Overall risk */}
+        {/* 4 — Risk indicators (the three deterministic rules) */}
+        <section className="report-section">
+          <h3>4. Risk Indicators</h3>
+          <RiskIndicatorsPanel risk={risk} print />
+        </section>
+
+        {/* 5 — Source-by-source analysis */}
+        <section className="report-section">
+          <h3>5. Source Analysis</h3>
+          <dl className="report-grid">
+            <div>
+              <dt>Public well registry</dt>
+              <dd>
+                {assessment.wellMatch
+                  ? `${assessment.wellMatch.source} — ${describeRecordCount(assessment.wellMatch)} within ${DEFAULT_RADIUS_LABEL}`
+                  : 'Not checked'}
+              </dd>
+            </div>
+            <div>
+              <dt>Street-level analysis</dt>
+              <dd>
+                {streetAnalysed
+                  ? `${imageClause(streetViewCount, 'street-level')} · ${meterFinding}`
+                  : 'Not performed — no street-level imagery supplied'}
+              </dd>
+            </div>
+            <div>
+              <dt>Aerial analysis</dt>
+              <dd>
+                {satelliteAnalysed
+                  ? `${imageClause(satelliteCount, 'aerial')} · ${tankFinding}`
+                  : 'Not performed — no aerial imagery supplied'}
+              </dd>
+            </div>
+          </dl>
+          <p className="report-note">
+            Each rule in section 4 is attributed to the source that established it. Registry results
+            reflect the coverage of the source dataset; a nil result is not proof that no well exists.
+          </p>
+        </section>
+
+        {/* 6 — Overall risk */}
         <section className="report-section report-risk">
-          <h3>4. Overall Risk Determination</h3>
+          <h3>6. Overall Risk Determination</h3>
           <div className="report-riskrow">
             <RiskGauge score={risk.score} tier={risk.tier} size={150} />
             <div>
@@ -342,9 +620,9 @@ export const ReportPage = ({
           </div>
         </section>
 
-        {/* 5 — AI summary */}
+        {/* 7 — AI summary */}
         <section className="report-section">
-          <h3>5. AI Assessment Summary</h3>
+          <h3>7. AI Assessment Summary</h3>
           <p className="report-lead">{summary.headline}</p>
           {summary.detail.map((line) => (
             <p key={line} className="report-body">
@@ -352,14 +630,14 @@ export const ReportPage = ({
             </p>
           ))}
           <p className="report-note">
-            Generated from {VISION_MODEL_LABEL} output
+            Generated by {ANALYSIS_ENGINE_LABEL}
             {analysedAt ? ` on ${new Date(analysedAt).toLocaleString()}` : ''}. Advisory only.
           </p>
         </section>
 
-        {/* 6 — Detected assets */}
+        {/* 8 — Detected assets */}
         <section className="report-section">
-          <h3>6. Detected Assets & Inspector Determination</h3>
+          <h3>8. Detected Assets & Inspector Determination</h3>
           <div className="tablewrap">
             <table className="dt report-table">
               <thead>
@@ -381,9 +659,25 @@ export const ReportPage = ({
                     return (
                       <tr key={c}>
                         <td className="cell-strong">{CATEGORY_LABELS[c]}</td>
-                        <td>{d.detected ? 'Detected' : 'Not detected'}</td>
-                        <td className="mono">{Math.round(d.confidence * 100)}%</td>
-                        <td className="mono">{c === 'meters' ? findings.meters.count : '—'}</td>
+                        {/*
+                          This table is the filed record. It printed
+                          "Not detected · 0%" for categories no model examined,
+                          which on paper is indistinguishable from a checked and
+                          cleared result — and paper is what gets defended.
+                        */}
+                        <td>
+                          {!d.analysed
+                            ? 'Not analysed'
+                            : d.detected
+                              ? 'Detected'
+                              : 'Not detected'}
+                        </td>
+                        <td className="mono">
+                          {d.analysed ? `${Math.round(d.confidence * 100)}%` : '—'}
+                        </td>
+                        <td className="mono">
+                          {c === 'meters' && d.analysed ? findings.meters.count : '—'}
+                        </td>
                         <td>
                           <span className={`decision d-${r.status}`}>
                             {DECISION_LABELS[r.status]}
@@ -421,9 +715,9 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 7 — Registry */}
+        {/* 9 — Registry */}
         <section className="report-section">
-          <h3>7. Government Well Registry</h3>
+          <h3>9. Government Well Registry</h3>
           {assessment.wellMatch ? (
             <>
               <dl className="report-grid">
@@ -435,8 +729,8 @@ export const ReportPage = ({
                   <dt>Result</dt>
                   <dd>
                     {assessment.wellMatch.matched
-                      ? `${assessment.wellMatch.recordCount} record(s) within ~1 mile`
-                      : 'No records within ~1 mile'}
+                      ? `${describeRecordCount(assessment.wellMatch)} within ${DEFAULT_RADIUS_LABEL}`
+                      : `No records within ${DEFAULT_RADIUS_LABEL}`}
                   </dd>
                 </div>
                 <div>
@@ -455,17 +749,17 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 8 — Annotated imagery */}
+        {/* 10 — Annotated imagery */}
         <section className="report-section report-imagery">
           {/* Not "Annotated" — the overlays were removed because the model
               returns no coordinates. The heading should not promise them. */}
-          <h3>8. Property Imagery</h3>
+          <h3>10. Property Imagery</h3>
           <AnnotatedImageGrid images={assessment.images} findings={findings} />
         </section>
 
-        {/* 9 — Inspector notes */}
+        {/* 11 — Inspector notes */}
         <section className="report-section">
-          <h3>9. Inspector Notes</h3>
+          <h3>11. Inspector Notes</h3>
           {inspectorNotes.length === 0 ? (
             <p className="report-body">No inspector notes were recorded for this assessment.</p>
           ) : (
@@ -480,9 +774,9 @@ export const ReportPage = ({
           )}
         </section>
 
-        {/* 10 — Recommendation */}
+        {/* 12 — Recommendation */}
         <section className="report-section report-reco">
-          <h3>10. Recommendation</h3>
+          <h3>12. Recommendation</h3>
           <div className="report-recobox">
             <ShieldAlert size={18} />
             <div>
@@ -494,10 +788,10 @@ export const ReportPage = ({
           </div>
         </section>
 
-        {/* 11 — Prior history */}
+        {/* 13 — Prior history */}
         {history.length > 0 && (
           <section className="report-section">
-            <h3>11. Prior Inspection History</h3>
+            <h3>13. Prior Inspection History</h3>
             <div className="tablewrap">
               <table className="dt report-table">
                 <thead>
@@ -525,10 +819,47 @@ export const ReportPage = ({
           </section>
         )}
 
+        {/*
+          On the printed determination, not just the screen. The filed document
+          is what gets defended later, and "this was transmitted to CCS at
+          14:32 and accepted as reference X" is part of the record.
+        */}
+        {assessment.handoffs.length > 0 && (
+          <section className="report-section">
+            <h3>14. System of Record Handoff</h3>
+            <div className="tablewrap">
+              <table className="dt report-table">
+                <thead>
+                  <tr>
+                    <th>System</th>
+                    <th>Transmitted</th>
+                    <th>Response</th>
+                    <th>Reference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {assessment.handoffs.map((h) => (
+                    <tr key={`${h.target}-${h.sentAt}`}>
+                      <td>{h.targetLabel}</td>
+                      <td className="mono">{new Date(h.sentAt).toLocaleString()}</td>
+                      <td className="mono">HTTP {h.httpStatus}</td>
+                      <td className="mono">{h.referenceId ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="report-note">
+              The record transmitted is the complete determination, including every inspector
+              decision and the assessment engine that produced the findings.
+            </p>
+          </section>
+        )}
+
         <footer className="report-foot">
           <p>
-            <b>Proof of concept.</b> This report was produced by an AI-assisted assessment tool and
-            is advisory only. Asset detections are model assertions based on supplied imagery, not a
+            <b>Advisory document.</b> This report was produced by an AI-assisted assessment tool
+            and is advisory only. Asset detections are automated findings based on supplied imagery, not a
             site survey. Confidence values are uncalibrated self-reports. Registry results reflect
             the coverage and accuracy of the source dataset. A certified cross-connection control
             specialist must make the final determination.
@@ -548,11 +879,23 @@ export const ReportPage = ({
           </p>
         </div>
         <div className="btnrow">
-          <button type="button" className="btn btn-soft" onClick={onExportJson}>
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={onExportJson}
+            disabled={!gate.passed}
+            title={gate.reason ?? undefined}
+          >
             <FileJson size={15} />
             JSON
           </button>
-          <button type="button" className="btn btn-soft" onClick={onExportCsv}>
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={onExportCsv}
+            disabled={!gate.passed}
+            title={gate.reason ?? undefined}
+          >
             <Download size={15} />
             CSV
           </button>

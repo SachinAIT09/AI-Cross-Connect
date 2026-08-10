@@ -1,47 +1,68 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_RADIUS_LABEL, describeRecordCount } from '../services/wellDataset';
 import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { WellDatasetMatch } from '../types/assessment';
-import type { RelevanceTier } from '../utils/distance';
-import {
-  classifyRelevance,
-  formatDistance,
-  osmPointUrl,
-  RELEVANCE_BADGE_CLASSES,
-  RELEVANCE_LABELS,
-  RELEVANCE_SHORT_LABELS,
-} from '../utils/distance';
+import { formatDistance, osmPointUrl } from '../utils/distance';
+import { CONTAINMENT_LABELS } from '../types/wellDetermination';
+import type { WellContainmentState } from '../types/wellDetermination';
+import type { WellContainmentSummary } from '../services/wellFusion';
 import { BarRow } from './BarRow';
 
-const TIERS: RelevanceTier[] = ['on_parcel', 'nearby', 'distant'];
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
-/** Providers cap their response at this many features — see services/wellDataset.ts. */
-const PROVIDER_PAGE_CAP = 25;
 
-/** Matches the .pill variant colours, so bar and badge agree for a given tier. */
-const TIER_BAR_COLOR: Record<RelevanceTier, string> = {
-  on_parcel: 'var(--green)',
-  nearby: 'var(--amber)',
-  distant: 'var(--muted-dim)',
+/** Bar colour per determination state. Green only where a well IS on the parcel. */
+const STATE_BAR_COLOR: Record<WellContainmentState, string> = {
+  on_parcel_by_apn: 'var(--red)',
+  on_parcel: 'var(--red)',
+  ambiguous: 'var(--amber)',
+  off_parcel: 'var(--green)',
+  undetermined: 'var(--muted-dim)',
 };
+
+/** Pill class per state. `undetermined` is never green — it is an open question. */
+function containmentPill(state: WellContainmentState | null): string {
+  if (!state) return 'pill neutral';
+  if (state === 'on_parcel' || state === 'on_parcel_by_apn') return 'pill high';
+  if (state === 'ambiguous') return 'pill mod';
+  if (state === 'off_parcel') return 'pill low';
+  return 'pill neutral';
+}
 
 interface WellMatchPanelProps {
   match: WellDatasetMatch;
+  /**
+   * On-parcel determinations for these records. Null when none were made —
+   * the panel then reports every row as "Not determined" rather than implying
+   * an answer it does not have.
+   */
+  containment: WellContainmentSummary | null;
 }
 
-export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
+export const WellMatchPanel = ({ match, containment }: WellMatchPanelProps) => {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
 
   // A fresh lookup must land the reader back on page 1.
   useEffect(() => setPage(0), [match]);
 
-  const placed = match.records.filter((r) => r.distanceMeters !== undefined);
-  const counts = TIERS.map((tier) => ({
-    tier,
-    n: placed.filter((r) => classifyRelevance(r.distanceMeters as number) === tier).length,
-  }));
+  /*
+   * Counted by DETERMINATION, not by distance band. The bars previously showed
+   * "on/adjacent parcel", "same immediate area" and "distant" — three ways of
+   * restating a radius, none of which answered whether a well was on the land.
+   */
+  const byState = containment?.counts ?? null;
+  const counts = (
+    ['on_parcel_by_apn', 'on_parcel', 'ambiguous', 'off_parcel', 'undetermined'] as WellContainmentState[]
+  )
+    .map((state) => ({ state, n: byState ? byState[state] : 0 }))
+    .filter((c) => c.n > 0);
+
+  /** Determination per record id, so each row states its own answer. */
+  const stateById = new Map<string, WellContainmentState>(
+    (containment?.determinations ?? []).map((d): [string, WellContainmentState] => [d.well.id, d.state])
+  );
 
   const total = match.records.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -50,9 +71,15 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
   const rows = match.records.slice(start, start + pageSize);
   const pageNumbers = Array.from({ length: pageCount }, (_, i) => i);
 
-  // The provider truncates at its page cap, so a full response means "at least
-  // this many" — never present it as an exact total.
-  const capped = total >= PROVIDER_PAGE_CAP;
+  /*
+   * Truncation is reported by the provider, not guessed here.
+   *
+   * This used to infer it as `total >= 25` against a copy of the provider cap.
+   * That over-reported: a registry holding exactly 25 records is complete, and
+   * the inference labelled it "25+". The lookup now asks for one more row than
+   * it keeps, so `truncated` is exact.
+   */
+  const capped = match.truncated;
 
   return (
     <div className="card text-sm space-y-3">
@@ -60,26 +87,24 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
         <p className="ptitle">{match.source}</p>
         <span className="text-xs text-muted-dim">
           {match.matched
-            ? `${total}${capped ? '+' : ''} record(s) within ~1 mile`
-            : 'No records within ~1 mile'}
+            ? `${describeRecordCount(match)} within ${DEFAULT_RADIUS_LABEL}`
+            : `No records within ${DEFAULT_RADIUS_LABEL}`}
         </span>
       </div>
 
-      {placed.length > 0 && (
+      {counts.length > 0 && (
         <div className="bars">
-          {counts
-            .filter((c) => c.n > 0)
-            .map((c) => (
-              <BarRow
-                key={c.tier}
-                label={RELEVANCE_SHORT_LABELS[c.tier]}
-                title={RELEVANCE_LABELS[c.tier]}
-                percent={(c.n / placed.length) * 100}
-                value={String(c.n)}
-                color={TIER_BAR_COLOR[c.tier]}
-                narrow
-              />
-            ))}
+          {counts.map((c) => (
+            <BarRow
+              key={c.state}
+              label={CONTAINMENT_LABELS[c.state]}
+              title={CONTAINMENT_LABELS[c.state]}
+              percent={(c.n / (containment?.determinations.length || 1)) * 100}
+              value={String(c.n)}
+              color={STATE_BAR_COLOR[c.state]}
+              narrow
+            />
+          ))}
         </div>
       )}
 
@@ -97,7 +122,7 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
             </thead>
             <tbody>
               {rows.map((r) => {
-                const tier = r.distanceMeters !== undefined ? classifyRelevance(r.distanceMeters) : null;
+                const state = stateById.get(r.id) ?? null;
                 return (
                   <tr key={r.id}>
                     <td className="mono text-muted-dim">#{r.id || '—'}</td>
@@ -108,7 +133,9 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
                       {r.distanceMeters !== undefined ? formatDistance(r.distanceMeters) : '—'}
                     </td>
                     <td>
-                      {tier && <span className={RELEVANCE_BADGE_CLASSES[tier]}>{RELEVANCE_LABELS[tier]}</span>}
+                      <span className={containmentPill(state)}>
+                        {state ? CONTAINMENT_LABELS[state] : 'Not determined'}
+                      </span>
                     </td>
                     <td>
                       {/* Stored/demo records carry no geometry, so this degrades to a dash. */}
@@ -207,8 +234,8 @@ export const WellMatchPanel = ({ match }: WellMatchPanelProps) => {
 
       {capped && (
         <p className="text-xs text-muted-dim">
-          The registry returned its maximum of {PROVIDER_PAGE_CAP} records, so more may exist beyond
-          these — narrow the search area to see them.
+          The registry holds more records than are shown here — these are the {total} nearest.
+          Narrow the search area to see the rest.
         </p>
       )}
 

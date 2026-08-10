@@ -71,7 +71,7 @@ export const DataSourcesPage = ({
   return (
     <>
       <PageHeader
-        crumbs={[{ label: 'Dashboard', onClick: onHome }, { label: 'Data Sources' }]}
+        crumbs={[{ label: 'Assessment Queue', onClick: onHome }, { label: 'Data Sources' }]}
         title="Data Sources"
         subtitle="Import, validate and manage the property datasets that feed every assessment."
         meta={
@@ -183,7 +183,7 @@ export const DataSourcesPage = ({
               <Database size={24} />
               <p className="emptystate-title">No datasets yet</p>
               <p className="emptystate-text">
-                Upload a file, import from a URL, or load one of the public samples above.
+                Upload a file, import from a URL, or load one of the connected datasets above.
               </p>
             </div>
           ) : (

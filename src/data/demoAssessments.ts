@@ -3,7 +3,10 @@ import type {
   CategoryReview,
   FindingCategory,
   WellDatasetMatch,
+  IntegrationHandoff,
 } from '../types/assessment';
+import type { WellAccuracyClass } from '../types/wellDetermination';
+import type { WellContainmentSummary } from '../services/wellFusion';
 
 /**
  * Completed assessments behind the "Recent Assessments" table.
@@ -31,6 +34,64 @@ export interface StoredAssessment {
   findings: AssessmentFindings;
   reviews: Record<FindingCategory, CategoryReview>;
   wellMatch: WellDatasetMatch | null;
+  /**
+   * On-parcel determinations, when the stored run performed them.
+   *
+   * Optional because these fixtures predate containment. Absent reads as
+   * "never determined", which is the truth about them — inventing an on-parcel
+   * verdict for a fabricated coordinate is exactly the fabrication this whole
+   * change exists to remove.
+   */
+  containment?: WellContainmentSummary | null;
+  /**
+   * Where this determination was transmitted, when it was.
+   *
+   * Optional so the seeded fixtures stay valid untouched — they predate the
+   * outbound connector and were never sent anywhere.
+   */
+  handoffs?: IntegrationHandoff[];
+}
+
+/**
+ * The findings shape as these fixtures are written — without the per-source
+ * attribution fields.
+ *
+ * These records predate the split into a street-level and an aerial pass. They
+ * are hydrated by `hydrate()` below rather than being rewritten by hand,
+ * because the source of each category is not a per-record judgement: meters and
+ * backflow assemblies are always what the street pass answers, tanks and wells
+ * always what the aerial pass answers. Encoding that once is both less to get
+ * wrong and a clearer statement of the rule.
+ */
+type BareDetection = { detected: boolean; confidence: number; notes: string };
+interface BareFindings {
+  tanks: BareDetection;
+  wells: BareDetection;
+  meters: BareDetection & { count: number };
+  backflowAssemblies: BareDetection;
+}
+
+/**
+ * Adds the attribution fields to a fixture.
+ *
+ * `analysed: true` throughout — every stored assessment is a completed run, so
+ * both passes did happen. `regions: []` because the original runs pre-date
+ * bounding boxes and the imagery itself was never stored; inventing regions
+ * for photographs that no longer exist is exactly the fabrication the overlay
+ * was removed for in the first place.
+ */
+function hydrate(f: BareFindings): AssessmentFindings {
+  const aerial = <T extends BareDetection>(d: T) =>
+    ({ ...d, analysed: true, source: 'satellite' as const, regions: [] });
+  const street = <T extends BareDetection>(d: T) =>
+    ({ ...d, analysed: true, source: 'street_view' as const, regions: [] });
+
+  return {
+    tanks: aerial(f.tanks),
+    wells: aerial(f.wells),
+    meters: street(f.meters),
+    backflowAssemblies: street(f.backflowAssemblies),
+  };
 }
 
 /** Builds a decided review with the audit fields a filed determination carries. */
@@ -46,9 +107,17 @@ function decided(
   return { status, decidedAt, decidedBy, note, reasonCode, modelAsserted, modelConfidence };
 }
 
-/** A stored registry result, as the original lookup returned it. */
+/**
+ * A stored registry result, as the original lookup returned it.
+ *
+ * `status: 'unknown'` and the accuracy class are stated per record rather than
+ * defaulted, because both are now load-bearing. These fixtures predate the
+ * fields, and inventing a status for them would put a well condition on a
+ * filed determination that no registry ever reported.
+ */
 function storedMatch(
   source: string,
+  accuracyClass: WellAccuracyClass,
   records: { id: string; county?: string; distanceMeters: number }[],
   caveat: string
 ): WellDatasetMatch {
@@ -56,7 +125,9 @@ function storedMatch(
     source,
     matched: records.length > 0,
     recordCount: records.length,
-    records,
+    // These fixtures were all well under the provider cap when they ran.
+    truncated: false,
+    records: records.map((r) => ({ ...r, status: 'unknown' as const, accuracyClass })),
     caveat,
   };
 }
@@ -67,7 +138,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     propertyId: 'p-3120',
     analysedAt: '2026-07-27T14:12:00.000Z',
     archivedImageCount: 4,
-    findings: {
+    findings: hydrate({
       tanks: { detected: false, confidence: 0.12, notes: 'No above-ground storage vessel visible.' },
       wells: { detected: false, confidence: 0.18, notes: 'No well head or pump house identified.' },
       meters: {
@@ -81,7 +152,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
         confidence: 0.74,
         notes: 'Above-ground assembly visible adjacent to the irrigation controller.',
       },
-    },
+    }),
     reviews: {
       tanks: decided('rejected', '2026-07-27T15:02:00.000Z', 'D. Okafor', false, 0.12, '', 'not-present'),
       wells: decided('rejected', '2026-07-27T15:03:00.000Z', 'D. Okafor', false, 0.18, '', 'not-present'),
@@ -105,6 +176,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'South Florida WMD — DBHYDRO Wells & Boreholes',
+      'section_scale',
       [
         { id: 'PB-1147', county: 'Palm Beach', distanceMeters: 412 },
         { id: 'PB-1152', county: 'Palm Beach', distanceMeters: 738 },
@@ -118,7 +190,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     propertyId: 'p-1088',
     analysedAt: '2026-07-27T09:40:00.000Z',
     archivedImageCount: 3,
-    findings: {
+    findings: hydrate({
       tanks: {
         detected: true,
         confidence: 0.79,
@@ -135,7 +207,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
         confidence: 0.15,
         notes: 'No assembly visible on the domestic service.',
       },
-    },
+    }),
     reviews: {
       tanks: decided(
         'confirmed',
@@ -167,6 +239,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'California DWR — Well Completion Reports (OSWCR)',
+      'section_scale',
       [
         { id: '4332', county: 'Stanislaus', distanceMeters: 935 },
         { id: '4333', county: 'Stanislaus', distanceMeters: 935 },
@@ -181,7 +254,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     propertyId: 'p-5150',
     analysedAt: '2026-07-26T11:05:00.000Z',
     archivedImageCount: 2,
-    findings: {
+    findings: hydrate({
       tanks: { detected: true, confidence: 0.83, notes: 'Large storage tank beside the equipment shed.' },
       wells: { detected: false, confidence: 0.22, notes: 'No well head visible from the supplied angles.' },
       meters: {
@@ -191,7 +264,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
         count: 2,
       },
       backflowAssemblies: { detected: false, confidence: 0.09, notes: 'None identified.' },
-    },
+    }),
     reviews: {
       tanks: decided('confirmed', '2026-07-26T11:44:00.000Z', 'M. Whitfield', true, 0.83),
       wells: decided('rejected', '2026-07-26T11:46:00.000Z', 'M. Whitfield', false, 0.22, '', 'obstructed'),
@@ -209,6 +282,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'British Columbia — GWELLS Groundwater Wells Registry',
+      'driller_report',
       [{ id: '88421', distanceMeters: 268 }],
       'Covers British Columbia only — other Canadian provinces/territories maintain separate well registries with no unified national query API.'
     ),
@@ -219,7 +293,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     propertyId: 'p-2311',
     analysedAt: '2026-07-26T08:20:00.000Z',
     archivedImageCount: 1,
-    findings: {
+    findings: hydrate({
       tanks: { detected: false, confidence: 0.07, notes: '' },
       wells: { detected: false, confidence: 0.05, notes: '' },
       meters: { detected: true, confidence: 0.81, notes: 'Single meter box at the kerb.', count: 1 },
@@ -228,7 +302,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
         confidence: 0.66,
         notes: 'Assembly visible on the service riser.',
       },
-    },
+    }),
     reviews: {
       tanks: decided('rejected', '2026-07-26T08:51:00.000Z', 'S. Bhattacharya', false, 0.07, '', 'not-present'),
       wells: decided('rejected', '2026-07-26T08:52:00.000Z', 'S. Bhattacharya', false, 0.05, '', 'not-present'),
@@ -244,6 +318,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'Ontario — Water Well Information System (WWIS)',
+      'driller_report',
       [],
       'WWIS records are self-reported by well contractors and located to the accuracy the driller recorded — treat a match as "a well was reported nearby", not a surveyed parcel location.'
     ),
@@ -254,12 +329,12 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     propertyId: 'p-1042',
     analysedAt: '2026-07-25T13:30:00.000Z',
     archivedImageCount: 2,
-    findings: {
+    findings: hydrate({
       tanks: { detected: false, confidence: 0.04, notes: '' },
       wells: { detected: false, confidence: 0.06, notes: '' },
       meters: { detected: true, confidence: 0.85, notes: 'Single meter box, clearly visible.', count: 1 },
       backflowAssemblies: { detected: false, confidence: 0.11, notes: 'None visible; none on file.' },
-    },
+    }),
     reviews: {
       tanks: decided('rejected', '2026-07-25T13:58:00.000Z', 'R. Alvarez', false, 0.04, '', 'not-present'),
       wells: decided('rejected', '2026-07-25T13:59:00.000Z', 'R. Alvarez', false, 0.06, '', 'not-present'),
@@ -276,6 +351,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'California DWR — Well Completion Reports (OSWCR)',
+      'section_scale',
       [],
       'CA OSWCR records are spatially approximate (often centered on a 1-mile PLSS section), so a match indicates a reported well nearby, not confirmation on this exact parcel.'
     ),

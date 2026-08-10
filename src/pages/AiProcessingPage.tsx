@@ -1,21 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { clsx } from 'clsx';
-import {
-  AlertTriangle,
-  Check,
-  Cpu,
-  Database,
-  FileText,
-  Loader2,
-  Satellite,
-  ScanSearch,
-  Car,
-  X,
-} from 'lucide-react';
+import { AlertTriangle, Check, Cpu, Database, Loader2, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { PropertyRecord } from '../types/platform';
 import type { PropertyAssessment } from '../types/assessment';
-import { VISION_MODEL_LABEL } from '../services/vision';
+import { ANALYSIS_ENGINE_LABEL } from '../services/vision';
 
 export interface StepOutcome {
   ok: boolean;
@@ -37,25 +26,32 @@ interface StepDef {
   optional?: boolean;
 }
 
+/*
+ * The pipeline. EVERY STEP HERE DOES REAL WORK.
+ *
+ * This list used to have eight entries and six of them were `setTimeout`
+ * dwells with labels that claimed work: "Retrieving street-level imagery"
+ * fetched nothing, "Running tank detection" was an 800ms pause over findings
+ * that had already returned, and "Generating risk assessment" and "Preparing
+ * report" described work that happens synchronously elsewhere in the app. A
+ * client watching that sequence was watching a progress bar narrate a story.
+ *
+ * They are removed rather than rewritten, because there was no honest label
+ * for a step that does nothing. What is left is the two operations this screen
+ * actually awaits — and the vision step is deliberately ONE row even though it
+ * runs two passes, because they are issued concurrently and land together.
+ * Splitting them across two rows that each claimed to be live inference is
+ * precisely the misrepresentation being removed.
+ *
+ * `dwell` remains, but only ever as a MINIMUM on-screen time for a step that is
+ * genuinely running — never as a substitute for one.
+ */
 const STEPS: StepDef[] = [
   {
-    id: 'satellite',
-    label: 'Loading satellite imagery',
-    detail: 'Resolving the aerial tile for the parcel envelope',
-    icon: <Satellite size={16} />,
-    dwell: 700,
-  },
-  {
-    id: 'street',
-    label: 'Loading street view',
-    detail: 'Aligning curbside perspective with the service address',
-    icon: <Car size={16} />,
-    dwell: 650,
-  },
-  {
     id: 'registry',
-    label: 'Checking well registry',
-    detail: 'Querying government groundwater records within one mile',
+    label: 'Checking the public well registry',
+    detail:
+      'Querying government groundwater records near the parcel, then determining whether any of them sit on this property',
     icon: <Database size={16} />,
     dwell: 900,
     work: 'registry',
@@ -63,25 +59,11 @@ const STEPS: StepDef[] = [
   },
   {
     id: 'vision',
-    label: 'Running AI vision model',
-    detail: `${VISION_MODEL_LABEL} — multimodal inference across the attached image set`,
+    label: 'Analysing the attached imagery',
+    detail: `${ANALYSIS_ENGINE_LABEL} — street-level review for meters and assemblies, aerial review for tanks and wells, run together`,
     icon: <Cpu size={16} />,
     dwell: 1200,
     work: 'vision',
-  },
-  {
-    id: 'assets',
-    label: 'Detecting utility assets',
-    detail: 'Tanks · wells · water meters · backflow assemblies',
-    icon: <ScanSearch size={16} />,
-    dwell: 800,
-  },
-  {
-    id: 'report',
-    label: 'Generating assessment',
-    detail: 'Scoring cross-connection risk and drafting the summary',
-    icon: <FileText size={16} />,
-    dwell: 750,
   },
 ];
 
@@ -101,7 +83,8 @@ interface AiProcessingPageProps {
  * The assessment run screen.
  *
  * The animation is real: `registry` awaits the live government registry query
- * and `vision` awaits the actual OpenAI call. Each step also honours a minimum
+ * and `vision` awaits the actual call to the configured provider (Bedrock by
+ * default, OpenAI when selected). Each step also honours a minimum
  * dwell time so a fast response doesn't flash past unread — the sequence is
  * paced for a human watching it, but never fabricated.
  *
@@ -174,7 +157,7 @@ export const AiProcessingPage = ({
           }
           setState(step.id, 'failed');
           setNotes((prev) => ({ ...prev, [step.id]: outcome.message ?? 'Failed' }));
-          setFatal(outcome.message ?? 'The vision model could not complete this assessment.');
+          setFatal(outcome.message ?? 'The image analysis could not complete this assessment.');
           return;
         }
 

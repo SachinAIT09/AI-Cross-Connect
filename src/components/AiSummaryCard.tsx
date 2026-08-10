@@ -4,7 +4,6 @@ import type { AssessmentSummary } from '../utils/summary';
 interface AiSummaryCardProps {
   summary: AssessmentSummary;
   /** Model + run context, shown in the footer so the narrative is attributable. */
-  modelLabel: string;
   generatedAt: string | null;
 }
 
@@ -13,7 +12,7 @@ interface AiSummaryCardProps {
  * `utils/summary.ts`) rather than a second model call, so it can never disagree
  * with the cards below it.
  */
-export const AiSummaryCard = ({ summary, modelLabel, generatedAt }: AiSummaryCardProps) => (
+export const AiSummaryCard = ({ summary, generatedAt }: AiSummaryCardProps) => (
   <section className="aisummary">
     <div className="aisummary-head">
       <span className="aisummary-badge">
@@ -43,10 +42,5 @@ export const AiSummaryCard = ({ summary, modelLabel, generatedAt }: AiSummaryCar
         ))}
       </dl>
     )}
-
-    <p className="aisummary-foot">
-      Drafted from <b>{modelLabel}</b> output and government registry records. Advisory only — a
-      certified specialist makes the determination.
-    </p>
   </section>
 );

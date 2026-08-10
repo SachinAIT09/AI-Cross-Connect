@@ -1,5 +1,5 @@
-﻿import { useRef, useState } from 'react';
-import { Upload, X, Satellite, Car } from 'lucide-react';
+﻿import { useEffect, useRef, useState } from 'react';
+import { Upload, X, Satellite, Car, Maximize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { clsx } from 'clsx';
 import type { ImageSourceType, PropertyImage } from '../types/assessment';
 
@@ -31,6 +31,34 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
   const [sourceType, setSourceType] = useState<ImageSourceType>('satellite');
   const [rejectedNames, setRejectedNames] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** Index of the image open in the preview, or null when it is closed. */
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+
+  const preview = previewIndex === null ? null : (images[previewIndex] ?? null);
+
+  /*
+   * Keyboard is the point of a preview like this: an inspector checking four
+   * retrieved tiles should not have to click back and forth. Esc closes,
+   * arrows step through. Bound while open only, so it cannot swallow keys the
+   * rest of the page wants.
+   */
+  useEffect(() => {
+    if (previewIndex === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewIndex(null);
+      if (e.key === 'ArrowRight') setPreviewIndex((i) => (i === null ? i : (i + 1) % images.length));
+      if (e.key === 'ArrowLeft') {
+        setPreviewIndex((i) => (i === null ? i : (i - 1 + images.length) % images.length));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewIndex, images.length]);
+
+  // An image removed while its preview is open must not leave a dead overlay.
+  useEffect(() => {
+    if (previewIndex !== null && previewIndex >= images.length) setPreviewIndex(null);
+  }, [images.length, previewIndex]);
 
   /**
    * Non-images used to be dropped on the floor in silence — dragging a PDF in
@@ -190,31 +218,137 @@ export const ImageUpload = ({ images, onAdd, onRemove }: ImageUploadProps) => {
       )}
 
       {images.length > 0 && (
-        <div className="mt-6 grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {images.map((img) => (
-            <div
-              key={img.id}
-              className="relative group rounded-xl overflow-hidden border border-line-2 bg-surface-2"
-            >
-              <img src={img.dataUrl} alt={img.fileName} className="w-full h-24 object-cover" />
-              <div className="absolute bottom-0 inset-x-0 bg-black/60 text-white text-[10px] px-2 py-1 flex items-center gap-1">
-                {SOURCE_ICON[img.sourceType]}
-                {SOURCE_OPTIONS.find((o) => o.value === img.sourceType)?.label}
-              </div>
+        /*
+         * Thumbnails show the WHOLE frame, not a crop.
+         *
+         * These were 96px tall with `object-cover`, which cropped a 640x640
+         * aerial tile down to a letterbox strip — enough to prove an image
+         * existed and not nearly enough to see what it was. A retrieval that
+         * lands in open water, on the wrong parcel, or on a cloud looks
+         * identical to a good one at that size, and the next click starts an
+         * assessment on it.
+         */
+        <div className="imgrid">
+          {images.map((img, i) => (
+            <figure key={img.id} className="imgthumb">
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onRemove(img.id);
-                }}
-                className="absolute top-1 right-1 bg-surface-2 rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                className="imgthumb-btn"
+                onClick={() => setPreviewIndex(i)}
+                title={`Preview ${img.fileName}`}
+              >
+                <img src={img.dataUrl} alt={img.fileName} />
+                <span className="imgthumb-zoom" aria-hidden="true">
+                  <Maximize2 size={14} />
+                </span>
+                <span className="sr-only">Preview {img.fileName}</span>
+              </button>
+              <figcaption className="imgthumb-cap">
+                {SOURCE_ICON[img.sourceType]}
+                {SOURCE_OPTIONS.find((o) => o.value === img.sourceType)?.label}
+              </figcaption>
+              <button
+                type="button"
+                onClick={() => onRemove(img.id)}
+                className="imgthumb-remove"
+                title={`Remove ${img.fileName}`}
               >
                 <X size={14} />
+                <span className="sr-only">Remove {img.fileName}</span>
               </button>
-            </div>
+            </figure>
           ))}
         </div>
       )}
+
+      {/* ------------------------- Full preview ------------------------- */}
+      {preview && (
+        <div
+          className="imgview-scrim"
+          onClick={() => setPreviewIndex(null)}
+          role="presentation"
+        >
+          <div
+            className="imgview"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Preview: ${preview.fileName}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <header className="imgview-head">
+              <div className="imgview-titles">
+                <p className="imgview-source">
+                  {SOURCE_ICON[preview.sourceType]}
+                  {SOURCE_OPTIONS.find((o) => o.value === preview.sourceType)?.label}
+                </p>
+                {/*
+                  The filename carries the provenance the assessment relies on —
+                  provider, zoom and ground sample distance for a retrieved
+                  tile. It is the difference between "an aerial image" and
+                  "Esri World Imagery at 0.22 m per pixel".
+                */}
+                <p className="imgview-file mono">{preview.fileName}</p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setPreviewIndex(null)}
+              >
+                <X size={15} />
+                Close
+              </button>
+            </header>
+
+            <div className="imgview-stage">
+              {images.length > 1 && (
+                <button
+                  type="button"
+                  className="imgview-nav is-prev"
+                  onClick={() =>
+                    setPreviewIndex((i) =>
+                      i === null ? i : (i - 1 + images.length) % images.length
+                    )
+                  }
+                  title="Previous image"
+                >
+                  <ChevronLeft size={20} />
+                  <span className="sr-only">Previous image</span>
+                </button>
+              )}
+              <img src={preview.dataUrl} alt={preview.fileName} />
+              {images.length > 1 && (
+                <button
+                  type="button"
+                  className="imgview-nav is-next"
+                  onClick={() =>
+                    setPreviewIndex((i) => (i === null ? i : (i + 1) % images.length))
+                  }
+                  title="Next image"
+                >
+                  <ChevronRight size={20} />
+                  <span className="sr-only">Next image</span>
+                </button>
+              )}
+            </div>
+
+            <footer className="imgview-foot">
+              <span>
+                {previewIndex !== null ? previewIndex + 1 : 0} of {images.length}
+                {images.length > 1 && ' · use ← → to step through'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => onRemove(preview.id)}
+              >
+                <X size={14} />
+                Remove this image
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };

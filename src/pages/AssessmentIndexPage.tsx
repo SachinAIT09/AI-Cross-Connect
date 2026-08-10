@@ -143,7 +143,7 @@ const StatusGroup = ({
                 <td>
                   <AssessmentStatusBadge status={p.assessmentStatus} />
                 </td>
-                <td>{p.riskTier ? <RiskBadge tier={p.riskTier} /> : <span className="text-muted-dim">—</span>}</td>
+                <td>{p.riskTier ? <RiskBadge tier={p.riskTier} disposition={p.disposition} /> : <span className="text-muted-dim">—</span>}</td>
                 <td className="cell-go">
                   <ArrowRight size={14} />
                 </td>

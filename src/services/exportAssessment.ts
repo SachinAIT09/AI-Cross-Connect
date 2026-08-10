@@ -2,6 +2,9 @@ import type { FindingCategory, PropertyAssessment } from '../types/assessment';
 import { CATEGORY_LABELS, isReviewStale, reasonLabel } from '../types/assessment';
 import type { PropertyRecord } from '../types/platform';
 import { feesTotal, moneyCell } from '../utils/billing';
+import { buildDeterminationRecord } from './determinationRecord';
+import { assertReviewed } from '../utils/reviewGate';
+import { VISION_MODEL_LABEL } from './vision';
 
 export function download(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -16,20 +19,15 @@ export function download(filename: string, content: string, mimeType: string) {
 }
 
 export function exportAssessmentAsJson(assessment: PropertyAssessment, property?: PropertyRecord) {
-  // `reviews` rides along in ...rest — the specialist decisions appear in the
-  // export automatically, alongside the untouched aiFindings.
-  const { images, ...rest } = assessment;
-  const payload = {
-    ...rest,
-    imageCount: images.length,
-    // Customer and billing are not part of PropertyAssessment — they belong to
-    // the property record — so they are attached explicitly rather than being
-    // silently absent from an export that claims to be the whole determination.
-    ...(property ? { customer: property.customer, billing: property.billing } : {}),
-  };
+  // Hard gate. An unreviewed determination does not leave the application,
+  // whatever the UI happened to allow.
+  assertReviewed(assessment.aiFindings, assessment.reviews);
+  // Serialises the shared determination record — the same object the outbound
+  // connector transmits, so the file an analyst opens and the payload a system
+  // of record receives can never describe the determination differently.
   download(
     `assessment-${assessment.id}.json`,
-    JSON.stringify(payload, null, 2),
+    JSON.stringify(buildDeterminationRecord(assessment, property), null, 2),
     'application/json'
   );
 }
@@ -79,6 +77,9 @@ export function toCsv(rows: unknown[][]): string {
 }
 
 export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?: PropertyRecord) {
+  // Hard gate. An unreviewed determination does not leave the application,
+  // whatever the UI happened to allow.
+  assertReviewed(assessment.aiFindings, assessment.reviews);
   const f = assessment.aiFindings;
 
   /*
@@ -141,6 +142,22 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?:
     // end so anything already parsing this file by position keeps working.
     'decision_reason',
     'decided_by',
+    /*
+     * Appended, per the note above: new columns go on the end.
+     *
+     * Without these the CSV wrote `tanks,false,0` for a category no model
+     * examined — byte-identical to a genuine "looked and found nothing". This
+     * file is the artefact that leaves the application and lands in someone
+     * else's spreadsheet, where the distinction cannot be recovered from
+     * anything else.
+     */
+    'analysed',
+    'detection_source',
+    'region_count',
+    // The engine identity is deliberately absent from every screen (see
+    // services/vision) and present here, where a compliance analyst can
+    // establish what produced a finding.
+    'analysis_engine',
     ...billingHeader,
   ];
 
@@ -157,9 +174,11 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?:
           assessment.latitude,
           assessment.longitude,
           category,
-          detection.detected,
-          detection.confidence,
-          category === 'meters' ? f.meters.count : '',
+          // Blank rather than `false`/`0` when nothing examined this category —
+          // an empty cell cannot be mistaken for a measured negative.
+          detection.analysed ? detection.detected : '',
+          detection.analysed ? detection.confidence : '',
+          category === 'meters' && detection.analysed ? f.meters.count : '',
           detection.notes,
           review.status,
           review.decidedAt ?? '',
@@ -167,6 +186,10 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?:
           review.note,
           reasonLabel(review.reasonCode) ?? '',
           review.decidedBy ?? '',
+          detection.analysed,
+          detection.source ?? '',
+          detection.regions.length,
+          detection.analysed ? VISION_MODEL_LABEL : '',
           ...billingCells,
         ];
       })
@@ -184,6 +207,12 @@ export function exportAssessmentAsCsv(assessment: PropertyAssessment, property?:
       '',
       assessment.wellMatch?.recordCount ?? '',
       assessment.wellMatch?.source ?? '',
+      // Pad for analysed / detection_source / region_count / analysis_engine
+      // so the registry row stays the same width as the finding rows.
+      '',
+      '',
+      '',
+      '',
       '',
       '',
       '',

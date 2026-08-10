@@ -153,11 +153,6 @@ export const DataSourceSummary = ({
           </li>
         ))}
       </ul>
-
-      <p className="scard-note">
-        Imagery is attached on the Property Overview screen; the registry is queried during the AI
-        assessment run. Nothing here is required to browse a dataset — only to start an assessment.
-      </p>
     </SectionCard>
   );
 };

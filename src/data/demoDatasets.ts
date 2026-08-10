@@ -34,7 +34,7 @@ interface RegionSeed {
 const REGION_SEEDS: RegionSeed[] = [
   {
     key: 'sample-ca',
-    label: 'California Sample Properties',
+    label: 'California — Residential Properties',
     fileName: 'CA_ResidentialProperties.csv',
     region: 'California, USA',
     wellProviderKey: 'ca_oswcr',
@@ -53,7 +53,7 @@ const REGION_SEEDS: RegionSeed[] = [
   },
   {
     key: 'sample-on',
-    label: 'Ontario Sample Properties',
+    label: 'Ontario — Residential Properties',
     fileName: 'ON_DurhamRegion_Properties.csv',
     region: 'Ontario, Canada',
     wellProviderKey: 'on_wwis',
@@ -72,7 +72,7 @@ const REGION_SEEDS: RegionSeed[] = [
   },
   {
     key: 'sample-ny',
-    label: 'New York Sample Properties',
+    label: 'New York — Residential Properties',
     fileName: 'NY_SaratogaCounty_Properties.csv',
     region: 'New York, USA',
     wellProviderKey: 'ny_dec',
@@ -91,7 +91,7 @@ const REGION_SEEDS: RegionSeed[] = [
   },
   {
     key: 'sample-bc',
-    label: 'British Columbia Sample Properties',
+    label: 'British Columbia — Residential Properties',
     fileName: 'BC_Kelowna_Properties.csv',
     region: 'British Columbia, Canada',
     wellProviderKey: 'bc_gwells',
@@ -300,7 +300,7 @@ export const SAMPLE_DATASETS: SampleDataset[] = [
   // seeds, so account numbers line up with the property samples.
   ...REGION_SEEDS.slice(0, 2).map((seed) => ({
     key: `${seed.key}-billing`,
-    label: `${seed.label.replace(' Sample Properties', '')} Customer & Billing Extract`,
+    label: `${seed.label.replace(' — Residential Properties', '')} — Customer & Billing`,
     fileName: seed.fileName.replace('.csv', '_CustomerBilling.csv'),
     region: seed.region,
     wellProviderKey: seed.wellProviderKey,

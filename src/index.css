@@ -454,7 +454,6 @@ body {
 
 /* Numerals that sit in columns or swap in place must not reflow. */
 .mono,
-.kpi .v,
 table.dt td,
 .barrow .val,
 .strength .word {
@@ -621,10 +620,6 @@ textarea::placeholder {
   color: var(--color-chrome-text-dim);
 }
 
-.chip-sector {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid var(--color-chrome-line);
-}
 
 /*
  * Icon buttons carry no chrome until hovered. Five bordered boxes across the
@@ -691,78 +686,14 @@ textarea::placeholder {
   background: var(--color-sunken);
 }
 
-.hero-card {
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  gap: var(--s-4);
-  align-items: flex-start;
-  flex-wrap: wrap;
-}
-
-.hero-copy {
-  max-width: 680px;
-}
-
-.hero-title {
-  margin: 0.375rem 0 0.375rem;
-  font-size: 1.3rem;
-  font-weight: 700;
-}
-
-.hero-text {
-  margin: 0;
-  color: var(--soft);
-  font-size: 0.95rem;
-}
-
-.insight-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 0.75rem;
-  min-width: min(100%, 360px);
-  flex: 1;
-}
-
-/* KPI tiles sit inside the hero card, so they take a lighter scrim than the
-   card itself — otherwise a dark tile on a dark card reads as a hole. */
-.kpi {
-  padding: var(--s-4) var(--s-4);
-  border-radius: var(--r-lg);
-  background: var(--raised);
-  border: 1px solid var(--line);
-}
-
-.kpi .k {
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--label, var(--muted));
-  margin-bottom: 0.375rem;
-}
-
-.kpi .v {
-  font-family: var(--font-mono);
-  font-size: 1.4rem;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-}
-
-.kpi .s {
-  margin-top: 0.375rem;
-  font-size: 0.8rem;
-  color: var(--muted-dim);
-}
 
 /*
- * One chip geometry, three roles. .tag and .chip-sector are labels (uppercase,
- * tracked); .pill carries state text in sentence case. Previously these had
+ * One chip geometry, two roles. .tag is a label (uppercase, tracked);
+ * .pill carries state text in sentence case. Previously these had
  * three different paddings and sizes, which read as three unrelated systems.
  */
 .tag,
-.pill,
-.chip-sector {
+.pill {
   display: inline-flex;
   align-items: center;
   border-radius: var(--r-pill);
@@ -772,8 +703,7 @@ textarea::placeholder {
   white-space: nowrap;
 }
 
-.tag,
-.chip-sector {
+.tag {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -802,19 +732,6 @@ textarea::placeholder {
   border: 1px solid rgba(94, 200, 255, 0.3);
 }
 
-.section-title {
-  margin: 0;
-  font-size: 1.375rem;
-  font-weight: 600;
-  letter-spacing: -0.011em;
-  color: var(--ink);
-}
-
-.section-sub {
-  margin: var(--s-1) 0 0;
-  color: var(--muted-dim);
-  font-size: 0.84rem;
-}
 
 .input-focus {
   outline: none;
@@ -956,6 +873,225 @@ textarea::placeholder {
   font-weight: 700;
 }
 
+/* ---------- risk indicators (the three deterministic rules) ---------- */
+
+.riskind {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.riskind-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.riskind-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+
+/* A fired rule earns a left rail — the same device the risk factors and the
+   warning stat cards use, so "this one matters" reads the same everywhere. */
+.riskind-row.is-triggered {
+  border-left: 3px solid var(--red);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.riskind-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: var(--muted-dim);
+}
+
+.riskind-row.is-triggered .riskind-icon {
+  color: var(--red-ink);
+}
+
+.riskind-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.riskind-label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.riskind-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--green-ink);
+}
+
+.riskind-evidence {
+  font-size: 0.75rem;
+  color: var(--soft);
+}
+
+.riskind-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.riskind-state {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.riskind-state.is-yes {
+  color: var(--red-ink);
+}
+
+.riskind-state.is-no {
+  color: var(--muted-dim);
+}
+
+/* Distinct from is-no: amber, because "nobody looked" is an open question
+   rather than a clear result. See RiskIndicatorsPanel. */
+.riskind-state.is-unknown {
+  color: var(--amber-ink);
+}
+
+.riskind-row.is-unchecked {
+  border-left: 3px solid var(--amber);
+  background: rgba(245, 158, 11, 0.07);
+}
+
+.riskind-row.is-unchecked .riskind-icon {
+  color: var(--amber-ink);
+}
+
+.riskind-source,
+.riskind-conf {
+  font-size: 0.68rem;
+  color: var(--muted-dim);
+}
+
+/* ---- verdict block ---- */
+
+.riskind-verdict {
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-2);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+}
+
+.riskind-verdict.is-high {
+  border-left-color: var(--red);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.riskind-verdict.is-review {
+  border-left-color: var(--amber);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.riskind-verdict.is-low {
+  border-left-color: var(--green);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.riskind-verdict-top {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.riskind-verdict-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+.riskind-verdict-value {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.is-high .riskind-verdict-value {
+  color: var(--red-ink);
+}
+.is-review .riskind-verdict-value {
+  color: var(--amber-ink);
+}
+.is-low .riskind-verdict-value {
+  color: var(--green-ink);
+}
+
+.riskind-reason-label {
+  margin: var(--s-3) 0 var(--s-1);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+.riskind-reason-label:first-of-type {
+  margin-top: 0;
+}
+
+.riskind-reasons {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.riskind-reasons li,
+.riskind-reason-none,
+.riskind-reco {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+/* On paper the tinted grounds and rails print as grey mush; the report keeps
+   the structure and drops the fills. */
+.riskind-print .riskind-row,
+.riskind-print .riskind-verdict {
+  background: transparent;
+}
+
 /* ---------- findings ---------- */
 
 .finding {
@@ -1000,6 +1136,18 @@ textarea::placeholder {
   color: var(--muted-dim);
 }
 
+/*
+ * "Nobody looked" — deliberately NOT styled like `.none`. A category with no
+ * imagery of its kind is an open question, not a cleared one, and must not read
+ * at a glance as the same result as an examined negative. The dashed edge is
+ * the signal: an outline waiting to be filled in.
+ */
+.finding .mark.unknown {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--line-2);
+}
+
 .finding .body {
   flex: 1;
   min-width: 0;
@@ -1042,6 +1190,49 @@ textarea::placeholder {
   flex-wrap: wrap;
   flex-shrink: 1;
   min-width: 0;
+}
+
+/*
+ * Outcome of an automatic imagery retrieval, reported next to the button that
+ * started it. Both states are in-flow rather than a toast: a failed retrieval
+ * has to stay on screen next to the control, because the inspector's next
+ * decision is whether to upload the imagery by hand instead.
+ */
+.imagery-retrieval-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.imagery-retrieval-msg svg {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+}
+
+.imagery-retrieval-msg.is-error {
+  color: var(--red-ink);
+}
+
+.imagery-retrieval-msg.is-ok {
+  color: var(--green-ink);
+}
+
+.imagery-retrieval-msg.is-muted {
+  color: var(--muted);
+}
+
+/*
+ * Licence attribution for retrieved imagery. Quiet, but never conditional on
+ * space — the providers' terms require it wherever their tiles appear.
+ */
+.imagery-attribution {
+  margin-top: 0.5rem;
+  font-size: 0.7rem;
+  color: var(--muted-dim);
+  line-height: 1.4;
 }
 
 /* ---------- evidence strength ---------- */
@@ -1446,10 +1637,6 @@ table.dt a.maplink:hover {
   .sidebar.is-collapsed .navitem-lock,
   .sidebar.is-collapsed .sidebar-heading,
   .sidebar.is-collapsed .sidebar-userinfo,
-  .sidebar.is-collapsed .sidebar-env {
-    display: none;
-  }
-
   .sidebar.is-collapsed .navitem {
     justify-content: center;
     padding-left: 0;
@@ -1627,11 +1814,6 @@ table.dt a.maplink:hover {
   font-family: var(--font-mono);
 }
 
-.sidebar-env {
-  margin: 0.375rem var(--s-3) 0;
-  font-size: 0.65rem;
-  color: rgba(255, 255, 255, 0.55);
-}
 
 .sidebar-scrim {
   display: none;
@@ -2195,34 +2377,82 @@ table.dt a.maplink:hover {
   font-size: 0.78rem;
 }
 
+/*
+ * Grows to fill a stretched card. Paired analytic cards now share a height, so
+ * without this the body kept its natural size and the surplus collapsed into a
+ * single block of dead white at the foot of the shorter card.
+ */
 .scard-body {
   padding: var(--s-4);
   display: flex;
   flex-direction: column;
   gap: var(--s-4);
   min-width: 0;
+  flex: 1;
 }
 
 .scard-body.is-flush {
   padding: 0;
 }
 
+/*
+ * Prose, so it flows as prose.
+ *
+ * This was `display: flex`, which is right for a label-and-value pair and
+ * catastrophic for a sentence: every inline <strong> became its own flex item,
+ * so a note reading "…covers <strong>residential and multi-residential
+ * only</strong> — non-residential connections…" rendered as three columns
+ * side by side with the emphasised phrase squeezed into a narrow middle
+ * gutter. Every one of the sixteen call sites is a paragraph.
+ */
 .scard-note {
   margin: 0;
+  /*
+   * Anchors a trailing note to the foot of the card. `auto` only consumes
+   * space that already exists, so a card at its natural height is unaffected
+   * and a stretched one distributes the surplus above the note instead of
+   * below it.
+   */
+  margin-top: auto;
   font-size: 0.75rem;
   color: var(--muted-dim);
   line-height: 1.5;
-  display: flex;
-  align-items: baseline;
-  gap: 0.375rem;
+}
+
+/* The emphasis inside a note is emphasis, not a separate column. */
+.scard-note strong,
+.scard-note b {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 /* ---------- stat cards ---------- */
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
+  /* Fixed four columns: `auto-fit` gave every KPI row a different column
+     width, and a six-card row broke as five plus a stranded single. */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem;
+}
+
+/* Step down in whole columns so rows stay uniform at every width. */
+@media (max-width: 1280px) {
+  .stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .statcard {
@@ -2317,8 +2547,11 @@ table.dt a.maplink:hover {
 
 .statcard-value small {
   font-size: 1.1rem;
-  margin-left: 0.125rem;
+  /* 0.125rem closed the gap entirely at this type size — "7%" and "of
+     territory" rendered as "7%of territory". A suffix is a separate word. */
+  margin-left: 0.4rem;
   color: var(--muted);
+  font-weight: 400;
 }
 
 .statcard-foot {
@@ -2358,10 +2591,26 @@ table.dt a.maplink:hover {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
   gap: var(--s-4);
-  align-items: start;
+  /*
+   * `start` let each card keep its natural height, so a 254px card sat beside
+   * a 435px one with 181px of dead gutter between them and the row below
+   * started at a ragged edge. Analytic cards are peers — they should agree on
+   * a baseline.
+   */
+  align-items: stretch;
 }
 
-.dash-recent {
+/*
+ * Cards that run the full width of the grid.
+ *
+ * `.dash-wide` exists because the row of analytic cards is an ODD number: the
+ * grid holds one full-width table plus five cards, so without this the fifth
+ * is stranded alone in a two-column row with an empty cell beside it. The
+ * detection breakdown is a bar chart with a stats strip, which reads better
+ * across the full width anyway.
+ */
+.dash-recent,
+.dash-wide {
   grid-column: 1 / -1;
 }
 
@@ -2551,60 +2800,6 @@ table.dt a.maplink:hover {
   font-size: 0.8rem;
 }
 
-/* ---------- property search ---------- */
-
-.searchmodes {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.searchmode {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  padding: var(--s-2) var(--s-3);
-  border-radius: var(--r-md);
-  border: 1px solid var(--line-2);
-  background: var(--raised);
-  color: var(--soft);
-  font-size: 0.82rem;
-  font-weight: 600;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
-}
-
-.searchmode:hover {
-  border-color: var(--accent-border);
-}
-
-.searchmode.is-active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.searchbar {
-  position: relative;
-  display: flex;
-  gap: var(--s-2);
-  align-items: stretch;
-}
-
-.searchbar-icon {
-  position: absolute;
-  left: var(--s-3);
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--muted-dim);
-  pointer-events: none;
-}
-
-.searchbar input {
-  flex: 1;
-  min-width: 0;
-  padding-left: 2.5rem;
-  font-size: 0.95rem;
-}
 
 .searcherror {
   margin: 0;
@@ -2622,14 +2817,6 @@ table.dt a.maplink:hover {
   gap: 0.5rem;
 }
 
-.resultlist-label {
-  margin: 0;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted-dim);
-}
 
 .prow {
   display: flex;
@@ -2749,6 +2936,9 @@ table.dt a.maplink:hover {
 .overview-imagery,
 .overview-history,
 .overview-wells,
+/* The rule roster plus the verdict block needs the full width — at one column
+   the evidence and the right-hand meta collide. */
+.overview-riskind,
 /* Billing carries a four-tile stat grid plus a fee table — at one column width
    the tiles stack into a narrow ribbon, so it spans like the other wide cards. */
 .overview-billing {
@@ -2919,6 +3109,37 @@ table.dt a.maplink:hover {
 
 .notice-danger strong {
   color: var(--red-ink);
+}
+
+/* Success counterpart to .notice-danger — a confirmed system-of-record handoff. */
+.notice-ok {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.notice-ok strong {
+  color: var(--green-ink);
+}
+
+/*
+ * The receiving system's own response, shown verbatim.
+ *
+ * Constrained and scrollable rather than wrapped freely: it is evidence an
+ * inspector may want to read, but it is somebody else's payload and must never
+ * be able to push the determination off the page.
+ */
+.handoff-response {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  color: var(--muted);
+  max-height: 7rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 /* ---------- AI processing screen ---------- */
@@ -3740,11 +3961,87 @@ table.dt a.maplink:hover {
   background: var(--sunken);
 }
 
+/*
+ * `height: auto`, NOT a fixed height with object-fit: cover.
+ *
+ * Two reasons, and the first is a correctness bug rather than taste. The model
+ * returns region boxes normalised against the WHOLE image; `cover` crops the
+ * image to fill a fixed 220px box, so every box would be drawn against a frame
+ * that no longer matches what was analysed — off by however much was cropped.
+ * Letting the element take the image's own aspect ratio makes the canvas and
+ * the analysed image the same rectangle, so a 0–1 coordinate maps exactly.
+ *
+ * Second: this is the evidence view. Cropping the evidence can hide the very
+ * asset the assessment turns on.
+ */
 .detectframe-canvas img {
   width: 100%;
-  height: 220px;
-  object-fit: cover;
+  height: auto;
+  max-height: 420px;
+  object-fit: contain;
   display: block;
+}
+
+/* ---- model-estimated region boxes ---- */
+
+.detectbox {
+  position: absolute;
+  border: 2px solid var(--amber);
+  border-radius: 2px;
+  /* Dashed, deliberately: a solid hairline reads as a measured boundary.
+     Dashes signal an estimate before the caption has to explain it. */
+  border-style: dashed;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.detectbox.is-tanks {
+  border-color: #f59e0b;
+}
+.detectbox.is-wells {
+  border-color: #38bdf8;
+}
+.detectbox.is-meters {
+  border-color: #a78bfa;
+}
+.detectbox.is-backflowAssemblies {
+  border-color: #34d399;
+}
+
+.detectbox-label {
+  position: absolute;
+  top: -1.35rem;
+  left: -2px;
+  padding: 0.1rem 0.35rem;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #fff;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.detectframe-regions {
+  font-size: 0.66rem;
+  color: var(--amber-ink);
+}
+
+.detectpanel-src {
+  margin-left: 0.45rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: var(--r-sm);
+  background: var(--fill-subtle);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+}
+
+.detectpanel-row.is-unanalysed {
+  opacity: 0.68;
 }
 
 .detectframe-source {
@@ -3783,20 +4080,6 @@ table.dt a.maplink:hover {
   white-space: nowrap;
 }
 
-.detectframe-tally {
-  color: var(--muted-dim);
-  flex-shrink: 0;
-}
-
-/* Bounding boxes. Colour-coded per asset class, matching the legend. */
-.dbox {
-  position: absolute;
-  border: 2px solid var(--cyan);
-  border-radius: 3px;
-  box-shadow: 0 0 0 1px rgba(3, 8, 26, 0.5), inset 0 0 24px rgba(94, 200, 255, 0.14);
-  transition: box-shadow 0.15s, transform 0.15s;
-  animation: boxin 0.45s ease both;
-}
 
 @keyframes boxin {
   from {
@@ -3807,70 +4090,6 @@ table.dt a.maplink:hover {
     opacity: 1;
     transform: scale(1);
   }
-}
-
-.dbox.cat-tanks {
-  border-color: #f59e0b;
-  box-shadow: 0 0 0 1px rgba(3, 8, 26, 0.5), inset 0 0 24px rgba(245, 158, 11, 0.16);
-}
-.dbox.cat-wells {
-  border-color: #ef4444;
-  box-shadow: 0 0 0 1px rgba(3, 8, 26, 0.5), inset 0 0 24px rgba(239, 68, 68, 0.16);
-}
-.dbox.cat-meters {
-  border-color: #5ec8ff;
-}
-.dbox.cat-backflowAssemblies {
-  border-color: #10b981;
-  box-shadow: 0 0 0 1px rgba(3, 8, 26, 0.5), inset 0 0 24px rgba(16, 185, 129, 0.16);
-}
-
-.dbox.is-active {
-  transform: scale(1.02);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
-}
-
-.dbox-tag {
-  position: absolute;
-  left: -2px;
-  top: -20px;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  padding: 0.125rem 0.375rem;
-  border-radius: 3px;
-  background: currentColor;
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  line-height: 1.5;
-  white-space: nowrap;
-}
-
-.dbox.cat-tanks .dbox-tag {
-  color: #f59e0b;
-}
-.dbox.cat-wells .dbox-tag {
-  color: #ef4444;
-}
-.dbox.cat-meters .dbox-tag {
-  color: #5ec8ff;
-}
-.dbox.cat-backflowAssemblies .dbox-tag {
-  color: #10b981;
-}
-
-/* The tag text sits on the coloured chip, so it flips to the dark ground. */
-.dbox-tag,
-.dbox-tag b {
-  color: #06122e;
-}
-
-.dbox-tag b {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  opacity: 0.85;
 }
 
 .detectview-note {
@@ -3949,20 +4168,6 @@ table.dt a.maplink:hover {
   color: var(--amber-ink);
 }
 
-.review-bulk {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  flex-wrap: wrap;
-}
-
-.review-bulk-label {
-  font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted-dim);
-}
 
 /* Collapsed account context above the determination cards. Native <details>,
    matching .riskfactor-cleared and .dv-columns — no accordion component. */
@@ -4124,6 +4329,18 @@ table.dt a.maplink:hover {
   color: var(--muted-dim);
 }
 
+/*
+ * "Nobody looked" — deliberately NOT styled like `.none`. A category with no
+ * imagery of its kind is an open question, not a cleared one, and must not read
+ * at a glance as the same result as an examined negative. The dashed edge is
+ * the signal: an outline waiting to be filled in.
+ */
+.mark.unknown {
+  background: transparent;
+  color: var(--muted);
+  border: 1px dashed var(--line-2);
+}
+
 .fcard-titles {
   flex: 1;
   min-width: 0;
@@ -4160,157 +4377,76 @@ table.dt a.maplink:hover {
   border-bottom: 1px solid rgba(245, 158, 11, 0.28);
 }
 
-.fcard-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-
-@media (max-width: 620px) {
-  .fcard-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.fpane {
+/*
+ * The decision row.
+ *
+ * Replaces a two-column split (.fcard-split / .fpane-*) in which each half was
+ * about 230px wide: every verdict wrapped, the note field was one row tall
+ * behind a scrollbar, and two of four categories filled the viewport. This
+ * stacks in the order the work happens — finding, record, decision, note —
+ * so all four categories are scannable and only the decision is interactive
+ * until one is made.
+ */
+.fcard-finding {
   display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-  padding: var(--s-4);
-  min-width: 0;
-}
-
-/* The two halves are the whole point of this card: blue is the machine, green
-   or red is the person. The left border carries that on both panes. */
-.fpane-ai {
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding: var(--s-3) var(--s-4);
   border-left: 3px solid var(--blue);
   background: rgba(37, 99, 235, 0.06);
 }
 
-.fpane-human {
-  border-left: 3px solid var(--line-2);
-  background: var(--color-sunken);
-}
-
-.is-confirmed .fpane-human {
-  border-left-color: var(--green);
-  background: rgba(16, 185, 129, 0.07);
-}
-
-.is-rejected .fpane-human {
-  border-left-color: var(--red);
-  background: rgba(239, 68, 68, 0.06);
-}
-
-.fpane-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  margin: 0;
-  font-size: 0.64rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
-.fpane-ai .fpane-label {
-  color: var(--color-accent-ink);
-}
-
-.fpane-human .fpane-label {
-  color: var(--label);
-}
-
-.is-confirmed .fpane-human .fpane-label {
-  color: var(--green-ink);
-}
-
-.is-rejected .fpane-human .fpane-label {
-  color: var(--red-ink);
-}
-
-.fpane-verdict {
+.fcard-verdict {
   margin: 0;
   font-size: 0.86rem;
   font-weight: 600;
   color: var(--ink);
+  flex: 1;
+  min-width: 12rem;
 }
 
-.fpane-check {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  font-size: 0.78rem;
+.fcard-count {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
   color: var(--soft);
 }
 
-.fpane-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-1);
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--label);
+/* What the assessment wrote, shown as prose because it is not editable. */
+.fcard-notes {
+  margin: 0;
+  padding: 0 var(--s-4) var(--s-3);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--soft);
+  background: rgba(37, 99, 235, 0.06);
+  border-left: 3px solid var(--blue);
 }
 
-/*
- * Notes auto-size to their content.
- *
- * Two fixed textareas per card (rows=3 + rows=2) held ~150px of empty box on
- * every finding whether or not anything was written, which is most of the
- * time. Four cards made the review tab a long scroll of blank inputs.
- *
- * `field-sizing: content` shrinks an empty field to a single line and grows it
- * as the inspector types — so the input stays visible and reachable (it is
- * meant to be filled) without reserving space it is not using. The `rows`
- * attribute remains as the fallback where field-sizing is unsupported.
- */
-.fpane-field textarea,
-.fpane-field input {
-  font-size: 0.82rem;
-  font-weight: 400;
-  letter-spacing: normal;
-  text-transform: none;
-  color: var(--ink);
-  padding: var(--s-2);
-}
-
-.fpane-field textarea {
-  field-sizing: content;
-  min-height: 2.25rem;
-  /*
-   * Capped at the height the old fixed `rows=3` box occupied.
-   *
-   * Without this cap, content sizing made the problem worse rather than
-   * better: a populated model note grew to ~88px where the fixed box was 72px,
-   * so every card carrying notes got *taller*. The cap makes the field
-   * shrink-only — never larger than it used to be, much smaller when empty —
-   * and a long note scrolls exactly as it did before.
-   */
-  max-height: 4.5rem;
-  resize: vertical;
-}
-
-.fpane-num {
-  width: 6rem;
-}
-
-.fpane-decide {
+.fcard-decide {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--s-2);
   flex-wrap: wrap;
-  min-height: 34px;
+  padding: var(--s-3) var(--s-4);
+  border-top: 1px solid var(--hair);
 }
 
-.fpane-actions {
+.fcard-actions {
   display: flex;
   gap: 0.375rem;
+  flex-wrap: wrap;
 }
 
-.fpane-outcome {
+.fcard-outcome-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.fcard-outcome {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
@@ -4319,22 +4455,76 @@ table.dt a.maplink:hover {
   font-weight: 700;
 }
 
-.fpane-outcome.confirmed {
+.fcard-outcome.confirmed {
   color: var(--green-ink);
 }
 
-.fpane-outcome.rejected {
+.fcard-outcome.rejected {
   color: var(--red-ink);
 }
 
-.fpane-stamp {
-  margin: auto 0 0;
-  font-size: 0.68rem;
-  color: var(--muted-dim);
+/* The reason select inherits the uppercase label styling otherwise. */
+.fcard-reason select,
+.fcard-note textarea {
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
-.fpane-stamp.is-muted {
-  opacity: 0.7;
+.fcard-outcome.needs_field_visit {
+  color: var(--color-cyan-ink);
+}
+
+/* The reason belongs beside the outcome — it is part of the same sentence. */
+.fcard-reason select {
+  font-size: 0.78rem;
+  padding: 0.25rem var(--s-2);
+  max-width: 16rem;
+}
+
+/* Pushed right so Undo never sits next to the reason it would erase. */
+.fcard-undo {
+  margin-left: auto;
+}
+
+.fcard-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  padding: 0 var(--s-4) var(--s-3);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+/*
+ * Two rows, not one.
+ *
+ * The old field was `rows={1}`, so its placeholder was clipped mid-sentence
+ * behind a scrollbar on every undecided card. `field-sizing: content` keeps an
+ * empty field compact and grows it as the inspector types; the cap stops a
+ * long note from pushing the next category off screen.
+ */
+.fcard-note textarea {
+  font-size: 0.82rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+  padding: var(--s-2);
+  field-sizing: content;
+  min-height: 2.5rem;
+  max-height: 6rem;
+  resize: vertical;
+}
+
+.fcard-stamp {
+  margin: 0;
+  padding: 0 var(--s-4) var(--s-3);
+  font-size: 0.68rem;
+  color: var(--muted-dim);
 }
 
 .btn-confirm {
@@ -4906,12 +5096,6 @@ table.dt a.maplink:hover {
   margin-top: auto;
 }
 
-.importcard-note {
-  margin: 0;
-  font-size: 0.69rem;
-  line-height: 1.5;
-  color: var(--muted-dim);
-}
 
 .dropzone {
   display: flex;
@@ -5428,6 +5612,67 @@ table.dt a.maplink:hover {
   flex-wrap: wrap;
 }
 
+/* ---- priority bands + scope tags (assessment queue) ---- */
+
+.prioband {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--r-sm);
+  border: 1px solid transparent;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* Code Red is the only band that gets a solid fill. The client used the term
+   themselves for the top of the triage order, so it has to out-read every
+   other row at a glance — the rest step down through outline weights. */
+.prioband.is-code-red {
+  background: var(--red-deep);
+  border-color: var(--red-deep);
+  color: #fff;
+}
+
+.prioband.is-high {
+  border-color: var(--red);
+  color: var(--red-ink);
+}
+
+.prioband.is-medium {
+  border-color: var(--amber);
+  color: var(--amber-ink);
+}
+
+.prioband.is-low {
+  border-color: var(--line-2);
+  color: var(--muted-dim);
+}
+
+/* Unrated sits ABOVE low in the sort order, so it must not look like the
+   quietest thing on the row — amber text, no fill. */
+.prioband.is-unrated {
+  border-color: var(--amber-border, var(--line-2));
+  color: var(--amber-ink);
+}
+
+.scopetag {
+  font-size: 0.72rem;
+  color: var(--soft);
+}
+
+.scopetag.is-out {
+  color: var(--muted-dim);
+  font-style: italic;
+}
+
+.filterchip.is-codered.is-active {
+  background: var(--red-deep);
+  border-color: var(--red-deep);
+  color: #fff;
+}
+
 /* Customer class / meter size / billing range / risk. These AND together,
    unlike the mutually-exclusive chips above, which is why they are selects. */
 .explorer-selects {
@@ -5522,7 +5767,7 @@ table.dt a.maplink:hover {
   table-layout: fixed;
   /* The sum of the eleven column widths below. Set them and this together, or
      `fixed` layout silently redistributes the difference. */
-  min-width: 93rem;
+  min-width: 94.5rem;
 }
 
 /*
@@ -5566,7 +5811,7 @@ table.dt a.maplink:hover {
 }
 .explorer-table th:nth-child(8),
 .explorer-table td:nth-child(8) {
-  width: 9rem; /* Assessment Status */
+  width: 10rem; /* Assessment Status — the header is the widest thing in it */
 }
 .explorer-table th:nth-child(9),
 .explorer-table td:nth-child(9) {
@@ -5574,7 +5819,7 @@ table.dt a.maplink:hover {
 }
 .explorer-table th:nth-child(10),
 .explorer-table td:nth-child(10) {
-  width: 8.5rem; /* Last Assessment */
+  width: 9rem; /* Last Assessment — sized to its header, not its dates */
 }
 .explorer-table th:last-child,
 .explorer-table td:last-child {
@@ -5885,13 +6130,309 @@ table.dt a.maplink:hover {
   font-weight: 700;
 }
 
-.queue-state {
-  display: inline-flex;
+
+/* ---------- assessment run: progress + per-row state ---------- */
+
+.queue-runmark {
+  margin-left: 0.375rem;
+  color: var(--accent);
+  vertical-align: middle;
+}
+
+/* A row being assessed right now. Subtle: the run panel is the real readout. */
+.queue-table tr.is-assessing > td {
+  background: var(--accent-bg);
+}
+
+.batch-bar {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.batch-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: var(--r-pill);
+  transition: width 220ms ease;
+}
+
+.batch-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-4);
+  margin-top: var(--s-3);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.batch-count b {
+  color: var(--soft);
+  font-weight: 600;
+}
+
+.batch-count.is-bad b {
+  color: var(--red-ink);
+}
+
+/*
+ * NOT .scard-note: that class is display:flex, which lays prose out as columns.
+ */
+.batch-note {
+  margin: var(--s-3) 0 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.batch-fails {
+  margin-top: var(--s-3);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.batch-fail {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.batch-fail-addr {
+  color: var(--soft);
+  font-weight: 600;
+}
+
+.batch-fail-addr::after {
+  content: ' — ';
+  color: var(--muted-dim);
+  font-weight: 400;
+}
+
+.batch-fail-why {
+  color: var(--muted);
+}
+
+
+/* ---------- attached imagery: thumbnails + full preview ---------- */
+
+.imgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}
+
+.imgthumb {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--color-sunken);
+}
+
+.imgthumb-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+  position: relative;
+}
+
+/*
+ * `contain`, not `cover`.
+ *
+ * A cropped thumbnail cannot answer the only question it exists to answer —
+ * "is this the right parcel?". A 640x640 aerial letterboxed into a 96px strip
+ * looks the same whether it shows a house, a lake or a cloud. The frame is
+ * square because every retrieved tile is; an uploaded photo of another shape
+ * letterboxes onto the sunken ground rather than being cut.
+ */
+.imgthumb-btn img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: contain;
+  background: var(--color-sunken);
+}
+
+.imgthumb-zoom {
+  position: absolute;
+  top: var(--s-2);
+  left: var(--s-2);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-md);
+  background: rgba(5, 14, 32, 0.66);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.imgthumb-btn:hover .imgthumb-zoom,
+.imgthumb-btn:focus-visible .imgthumb-zoom {
+  opacity: 1;
+}
+
+.imgthumb-cap {
+  display: flex;
   align-items: center;
-  gap: var(--s-1);
+  gap: 0.375rem;
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--hair);
+  font-size: 0.72rem;
+  color: var(--soft);
+  background: var(--color-surface);
+}
+
+/*
+ * Always visible, not hover-revealed. The previous control appeared only on
+ * hover, which is unusable on a touch screen and undiscoverable everywhere
+ * else.
+ */
+.imgthumb-remove {
+  position: absolute;
+  top: var(--s-2);
+  right: var(--s-2);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: rgba(5, 14, 32, 0.66);
+  color: #fff;
+  cursor: pointer;
+}
+
+.imgthumb-remove:hover {
+  background: var(--red);
+}
+
+.imgview-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(5, 14, 32, 0.82);
+}
+
+.imgview {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 900px;
+  max-height: 100%;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+
+.imgview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--hair);
+}
+
+.imgview-titles {
+  min-width: 0;
+}
+
+.imgview-source {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.imgview-file {
+  margin: 0.125rem 0 0;
   font-size: 0.7rem;
   color: var(--muted-dim);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.imgview-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--s-3);
+  background: var(--color-sunken);
+}
+
+/* The image is the point: it takes whatever height the dialog can spare. */
+.imgview-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: var(--r-md);
+}
+
+.imgview-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--line-2);
+  border-radius: 50%;
+  background: rgba(5, 14, 32, 0.66);
+  color: #fff;
+  cursor: pointer;
+}
+
+.imgview-nav:hover {
+  background: var(--blue);
+}
+
+.imgview-nav.is-prev {
+  left: var(--s-3);
+}
+
+.imgview-nav.is-next {
+  right: var(--s-3);
+}
+
+.imgview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-top: 1px solid var(--hair);
+  font-size: 0.72rem;
+  color: var(--muted-dim);
+}
+
+@media (max-width: 560px) {
+  .imgview-stage img {
+    max-height: 52vh;
+  }
 }
 
 /* ---------- global search overlay ---------- */
@@ -6536,19 +7077,6 @@ table.dt a.maplink:hover {
   border-color: rgba(94, 200, 255, 0.4);
 }
 
-.is-needs_field_visit .fpane-human {
-  border-left-color: var(--cyan);
-  background: rgba(94, 200, 255, 0.06);
-}
-
-.is-needs_field_visit .fpane-human .fpane-label {
-  color: var(--color-cyan-ink);
-}
-
-.fpane-outcome.needs_field_visit {
-  color: var(--cyan);
-}
-
 .btn-field {
   background: rgba(94, 200, 255, 0.16);
   color: var(--color-cyan-ink);
@@ -6558,14 +7086,6 @@ table.dt a.maplink:hover {
 .btn-field:hover {
   background: rgba(94, 200, 255, 0.3);
   color: var(--ink);
-}
-
-.fpane-field select {
-  font-size: 0.8rem;
-  font-weight: 400;
-  letter-spacing: normal;
-  text-transform: none;
-  padding: var(--s-2) var(--s-2);
 }
 
 .tab-count.is-flag {
@@ -6859,7 +7379,6 @@ table.dt a.maplink:hover {
   }
 
   .decision,
-  .dbox-tag,
   .detectframe-source,
   .sbadge {
     -webkit-print-color-adjust: exact;
@@ -6870,8 +7389,11 @@ table.dt a.maplink:hover {
     grid-template-columns: repeat(2, 1fr);
   }
 
+  /* Cap the printed size only — do NOT set a fixed height here. A fixed height
+     re-crops the image and the region boxes drift off the assets they mark.
+     See the note on .detectframe-canvas img above. */
   .detectframe-canvas img {
-    height: 170px;
+    max-height: 170px;
   }
 
   .timeline {
@@ -6881,4 +7403,36 @@ table.dt a.maplink:hover {
   .history-table {
     display: block;
   }
+}
+
+
+/* ---------- risk factors: client-specified vs inferred ---------- */
+
+/*
+ * An inferred factor is our domain logic, not something the client asked for.
+ * Marked with a dashed leading edge and a labelled chip so a reader can tell at
+ * a glance which parts of the score they specified and which parts we added.
+ */
+.riskfactor.is-inferred {
+  border-left-style: dashed;
+}
+
+.riskfactor-inferred {
+  margin-left: 0.5rem;
+  padding: 1px 0.375rem;
+  border: 1px dashed var(--line-2);
+  border-radius: var(--r-sm);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-dim);
+  vertical-align: middle;
+}
+
+/* Inert platform chrome: visibly unavailable rather than silently dead. */
+.topselect:disabled,
+.topicon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }

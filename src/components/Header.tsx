@@ -51,18 +51,25 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
 
       {/*
         Platform chrome, carried over so this module looks native inside the
-        PowerConnect shell. Inert here — this POC has no multi-company
+        PowerConnect shell. Inert here — this build has no multi-company
         switching, i18n, notifications, settings, or auth, so each of these
-        is a real dropdown-styled control (so it reads as a functioning
-        header, not a placeholder) but does nothing beyond its tooltip.
+        is a real dropdown-styled control but is DISABLED, so its inertness is
+        visible before it is clicked rather than discovered by clicking. A
+        control that looks live and silently does nothing is the small version
+        of every other honesty problem in this build.
+
+        The tooltips say "available in the full platform" rather than naming
+        the build stage. An inert control has to be honest about being inert,
+        but a customer reading it should hear a roadmap, not our task list.
       */}
       <button
         type="button"
         className="topselect hidden lg:flex"
-        title="Company switcher (not wired up in this POC)"
+        disabled
+        title="Switch organisation — available in the full platform"
       >
         <Building2 size={14} />
-        <span>Powerconnect AI Admin</span>
+        <span>PowerConnect.AI — Administrator</span>
         <ChevronDown size={13} />
       </button>
 
@@ -71,7 +78,8 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
       <button
         type="button"
         className="topselect"
-        title="Language (not wired up in this POC)"
+        disabled
+        title="Language — available in the full platform"
       >
         <Globe size={14} />
         <span>EN</span>
@@ -80,8 +88,8 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
 
       {/*
         The one control in this cluster that actually does something. It
-        therefore carries a real tooltip rather than the "(not wired up in
-        this POC)" suffix the inert chrome around it uses.
+        therefore carries a real tooltip rather than the "available in the
+        full platform" suffix the inert chrome around it uses.
       */}
       <button
         type="button"
@@ -96,18 +104,18 @@ export const Header = ({ stage, stageLabel, onMenuToggle, onQuickSearch }: Heade
         </span>
       </button>
 
-      <button type="button" className="topicon" title="Notifications (not wired up in this POC)">
+      <button type="button" className="topicon" title="Notifications — available in the full platform">
         <Bell size={15} />
         <span className="sr-only">Notifications</span>
       </button>
-      <button type="button" className="topicon" title="Settings (not wired up in this POC)">
+      <button type="button" className="topicon" title="Settings — available in the full platform">
         <Settings size={15} />
         <span className="sr-only">Settings</span>
       </button>
       <button
         type="button"
         className="topavatar-btn"
-        title="PowerConnect.AI account (not wired up in this POC)"
+        title="Account — available in the full platform"
       >
         <span className="topavatar" aria-hidden="true">
           PC

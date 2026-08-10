@@ -34,9 +34,9 @@ interface NavItem {
   /**
    * One-line descriptor under the label.
    *
-   * "Dashboard" and "Programme" are both dashboards; nothing in either word
-   * told a first-time user which held their queue and which held portfolio
-   * KPIs. Rather than rename them, each says what it contains.
+   * "Assessment Queue" and "Dashboard" are adjacent ideas; nothing in either
+   * word alone told a first-time user which held their work and which held
+   * portfolio KPIs. Each therefore says what it contains.
    */
   hint?: string;
   /**
@@ -56,14 +56,14 @@ const PRIMARY: NavItem[] = [
   // inspector what to work on rather than asking them to guess an address.
   {
     id: 'queue',
-    label: 'Dashboard',
+    label: 'Assessment Queue',
     icon: <Inbox size={17} />,
     stage: 'queue',
     matches: ['queue'],
   },
   {
     id: 'dash',
-    label: 'Programme',
+    label: 'Dashboard',
     icon: <LayoutDashboard size={17} />,
     stage: 'dashboard',
     matches: ['dashboard'],
@@ -159,7 +159,7 @@ export const Sidebar = ({
     const locked = !usable && !notBuilt;
 
     const title = notBuilt
-      ? `${item.label} — not wired up in this POC`
+      ? `${item.label} — available in the full platform`
       : locked
         ? `${item.label} — available once you ${item.requires ?? 'start an assessment'}`
         : item.label;

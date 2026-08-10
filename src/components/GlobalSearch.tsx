@@ -48,9 +48,9 @@ function adHocRecord(label: string, lat: number, lng: number): PropertyRecord {
     assessmentStatus: 'Not assessed',
     lastInspection: null,
     riskTier: null,
+    disposition: null,
     wellProviderKey: providerForCoords(lat, lng),
     saved: false,
-    imagery: { satellite: false, streetView: false, driveBy: 0 },
     cis: emptyCisRecord(),
     consumption: emptyConsumption(),
     // An ad-hoc coordinate lookup has no account behind it, so there is no

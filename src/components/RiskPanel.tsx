@@ -43,7 +43,14 @@ export const RiskPanel = ({ risk, compact = false }: RiskPanelProps) => {
           ) : (
             <ul className="riskfactor-list">
               {risk.activeFactors.map((f) => (
-                <li key={f.id} className={clsx('riskfactor', `sev-${f.severity}`)}>
+                <li
+                  key={f.id}
+                  className={clsx(
+                    'riskfactor',
+                    `sev-${f.severity}`,
+                    f.origin === 'inferred' && 'is-inferred'
+                  )}
+                >
                   <span className="riskfactor-mark">
                     <AlertTriangle size={13} />
                   </span>
@@ -53,6 +60,20 @@ export const RiskPanel = ({ risk, compact = false }: RiskPanelProps) => {
                       <span className="riskfactor-source" title="Where this evidence came from">
                         {f.source}
                       </span>
+                      {/*
+                        The client specified three triggers: a well on the
+                        property, multiple meters, a tank. Everything else in
+                        this model is our own domain logic, and it says so here
+                        rather than reading as though it had been asked for.
+                      */}
+                      {f.origin === 'inferred' && (
+                        <span
+                          className="riskfactor-inferred"
+                          title="Not a client-specified trigger — domain logic added by this system"
+                        >
+                          inferred
+                        </span>
+                      )}
                       {f.humanConfirmed && (
                         <span className="riskfactor-verified" title="Confirmed by the inspector">
                           <UserCheck size={11} />

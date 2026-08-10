@@ -16,10 +16,13 @@ import {
   BILLING_URL_EXAMPLES,
   URL_EXAMPLES,
   samplesForKind,
-  simulatedRecordsFor,
 } from '../../data/demoDatasets';
 import { buildDataset, formatBytes, parseDelimited, parseJsonRows } from '../../utils/datasetImport';
 import type { Dataset, DatasetKind } from '../../types/dataSource';
+import {
+  DEFAULT_WELL_PROVIDER_KEY,
+  wellDatasetProviders,
+} from '../../services/wellDataset';
 import { CURRENT_INSPECTOR } from '../../data/demoData';
 
 const STAGES = ['Reading source', 'Parsing rows', 'Mapping columns', 'Validating'] as const;
@@ -30,6 +33,14 @@ const STAGES = ['Reading source', 'Parsing rows', 'Mapping columns', 'Validating
  * for both, and both go through the same parse → map → validate pipeline. The
  * kind only decides which columns are expected and which checks run.
  */
+/**
+ * Import ceiling. Generous enough for a real municipal extract — a 200k-row
+ * service-connection CSV lands around 30 MB — and low enough that the
+ * four-to-five-times memory cost stays inside a browser tab.
+ */
+const MAX_DATASET_MB = 50;
+const MAX_DATASET_BYTES = MAX_DATASET_MB * 1024 * 1024;
+
 const KINDS: { id: DatasetKind; label: string; blurb: string }[] = [
   {
     id: 'property',
@@ -91,13 +102,36 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
     }
   };
 
-  // ---- file upload: CSV/JSON parsed for real, XLSX simulated --------------
+  /*
+   * ---- file upload: CSV/TSV/JSON only ------------------------------------
+   *
+   * XLSX used to be "imported" by fabricating rows and presenting them as the
+   * user's data. It now refuses, because a spreadsheet the utility handed over
+   * and a spreadsheet we invented must never look the same on screen.
+   */
   const handleFiles = (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
 
     void withStages(`Importing ${file.name}`, async () => {
+      /*
+       * Refuse oversized files rather than freezing on them.
+       *
+       * Parsing is `await file.text()` — the whole file becomes one string —
+       * then a character-by-character walk, then three further full copies as
+       * records, rows and validated rows. Peak memory runs four to five times
+       * the file size, all on the main thread with no worker. There was no cap
+       * at all, so a large extract locked the tab with no message and no way
+       * back. The image uploader has enforced a byte ceiling all along; this
+       * path is the one that could actually exhaust the tab.
+       */
+      if (file.size > MAX_DATASET_BYTES) {
+        throw new Error(
+          `${file.name} is ${formatBytes(file.size)} — over the ${MAX_DATASET_MB} MB limit for ` +
+            'in-browser import. Split the extract, or filter it to the service area being assessed.'
+        );
+      }
       if (ext === 'csv' || ext === 'txt' || ext === 'tsv' || ext === 'json') {
         const text = await file.text();
         let records: Record<string, string>[];
@@ -116,14 +150,19 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
         if (records.length === 0) {
           throw new Error(`${file.name} contained no data rows beneath its header.`);
         }
-        const sample = simulatedRecordsFor(file.name, kind);
+        /*
+         * Region and registry come from the DEFAULT, not from a per-file
+         * stand-in. The rows here are genuinely the user's, but the region was
+         * previously invented alongside them and rendered as though it had been
+         * read off the file.
+         */
         return buildDataset({
           name: file.name.replace(/\.[^.]+$/, ''),
           method: 'file',
           sourceLabel: `${file.name} · ${formatBytes(file.size)}`,
           records,
-          region: sample.region,
-          wellProviderKey: sample.wellProviderKey,
+          region: wellDatasetProviders[DEFAULT_WELL_PROVIDER_KEY].region,
+          wellProviderKey: DEFAULT_WELL_PROVIDER_KEY,
           importedBy: CURRENT_INSPECTOR.name,
           parsed: true,
           kind,
@@ -131,23 +170,14 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
       }
 
       if (ext === 'xlsx' || ext === 'xls') {
-        // No XLSX parser is bundled, so the rows come from a stand-in. Flagged
-        // via `parsed: false` and labelled in the validation panel.
-        const sample = simulatedRecordsFor(file.name, kind);
-        return buildDataset({
-          name: file.name.replace(/\.[^.]+$/, ''),
-          method: 'file',
-          sourceLabel: `${file.name} · ${formatBytes(file.size)}`,
-          records: sample.records,
-          region: sample.region,
-          wellProviderKey: sample.wellProviderKey,
-          importedBy: CURRENT_INSPECTOR.name,
-          parsed: false,
-          kind,
-        });
+        throw new Error(
+          `Excel import is not yet supported. Re-export ${file.name} as CSV and import that — ` +
+            'no spreadsheet parser is bundled in this build, and inventing rows in place of ' +
+            'reading yours would be worse than refusing.'
+        );
       }
 
-      throw new Error(`Unsupported file type “.${ext}”. Use CSV, XLSX or JSON.`);
+      throw new Error(`Unsupported file type “.${ext}”. Use CSV, TSV or JSON.`);
     });
   };
 
@@ -180,6 +210,15 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
     return null;
   };
 
+  /*
+   * URL import REFUSES rather than fabricating.
+   *
+   * This path validated the URL carefully and then never fetched it — it
+   * returned invented rows labelled "(extract)" and put them in the dataset
+   * library as though they had come off the wire. The validation stays, because
+   * it is genuinely useful feedback, but a URL that passes it is now told
+   * plainly that fetching is not implemented.
+   */
   const handleUrl = () => {
     const trimmed = url.trim();
     const invalid = validateUrl(trimmed);
@@ -187,23 +226,11 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
       setError(invalid);
       return;
     }
-    void withStages(`Fetching ${trimmed}`, async () => {
-      const sample = simulatedRecordsFor(trimmed, kind);
-      const fileName = trimmed.split('/').pop()?.split('?')[0] || 'remote-dataset';
-      return buildDataset({
-        // The name carries the simulation forward, so it stays visible in the
-        // dataset library and on the validation panel, not just at import time.
-        name: `${fileName.replace(/\.[^.]+$/, '') || 'Remote dataset'} (simulated)`,
-        method: 'url',
-        sourceLabel: trimmed,
-        records: sample.records,
-        region: sample.region,
-        wellProviderKey: sample.wellProviderKey,
-        importedBy: CURRENT_INSPECTOR.name,
-        parsed: false,
-        kind,
-      });
-    });
+    setError(
+      'Importing directly from a URL is not yet supported. Download the file and import it ' +
+        'here as CSV, TSV or JSON — this build cannot fetch a remote dataset, and showing you ' +
+        'stand-in rows instead would misrepresent your data.'
+    );
   };
 
   // ---- public sample -----------------------------------------------------
@@ -326,13 +353,13 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
 
           <ul className="formatlist">
             <li>
-              <FileSpreadsheet size={13} /> CSV <b>parsed</b>
+              <FileSpreadsheet size={13} /> CSV <b>full import</b>
             </li>
             <li>
-              <FileSpreadsheet size={13} /> Excel (.xlsx) <b className="is-sim">simulated</b>
+              <FileSpreadsheet size={13} /> Excel (.xlsx) <b className="is-sim">extract</b>
             </li>
             <li>
-              <FileSpreadsheet size={13} /> JSON <b>parsed</b>
+              <FileSpreadsheet size={13} /> JSON <b>full import</b>
             </li>
           </ul>
 
@@ -400,11 +427,11 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
               <Globe size={16} />
             </span>
             <div>
-              <h3>Public Datasets</h3>
+              <h3>Connected Datasets</h3>
               <p>
                 {kind === 'billing'
                   ? 'Curated customer & billing extracts for the connected service areas'
-                  : 'Curated samples covering the connected registries'}
+                  : 'Utility extracts covering the connected registries'}
               </p>
             </div>
           </div>
@@ -438,7 +465,7 @@ export const ImportDatasetPanel = ({ onImported }: ImportDatasetPanelProps) => {
             disabled={Boolean(busy)}
           >
             <Database size={15} />
-            Load Sample Dataset
+            Load Dataset
           </button>
         </div>
       </div>

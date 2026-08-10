@@ -1,12 +1,14 @@
+import type { WellContainmentSummary } from '../services/wellFusion';
 import type {
   AssessmentFindings,
   CategoryReview,
   FindingCategory,
-  WellDatasetMatch,
 } from '../types/assessment';
 import type { CisRecord, ConsumptionProfile, RiskTier } from '../types/platform';
-import { classifyRelevance } from './distance';
 import { isTestOverdue } from './reconcile';
+import { RISK_RANK, effectiveDetection } from './riskShared';
+import { evaluateRiskRules, triggeredRules } from './riskRules';
+import type { RiskRule } from './riskRules';
 
 /**
  * Cross-connection risk scoring.
@@ -44,6 +46,16 @@ export interface RiskFactor {
   humanConfirmed: boolean;
   /** Where the evidence came from — shown so the score is auditable. */
   source: 'Registry' | 'Imagery' | 'System of record' | 'Billing' | 'Combined';
+  /**
+   * Whether the client asked for this factor, or we inferred it.
+   *
+   * The client specified three triggers: a well on the property, multiple water
+   * meters, and a storage tank. Everything else here is domain logic this team
+   * added — defensible, but ours. Rendering the two identically invites a
+   * reader to believe the whole model was specified, so the origin travels with
+   * the factor and the UI marks it.
+   */
+  origin: 'client-specified' | 'inferred';
 }
 
 /** A factor that lowers exposure rather than raising it. */
@@ -52,6 +64,26 @@ export interface RiskMitigation {
   label: string;
   detail: string;
 }
+
+/**
+ * What the assessment concludes, in the client's vocabulary.
+ *
+ * Distinct from `tier`, which stays LOW/MEDIUM/HIGH/CRITICAL because the
+ * badges, dashboard buckets, demo data and stored history are all keyed to it.
+ * `disposition` is the three-state answer the ordinance actually asks for:
+ *
+ *   HIGH_RISK        at least one deterministic rule fired
+ *   REQUIRES_REVIEW  no rule fired, but the inputs are incomplete — the
+ *                    absence of evidence is not evidence of absence
+ *   LOW_RISK         no rule fired and every input was actually checked
+ */
+export type RiskDisposition = 'HIGH_RISK' | 'REQUIRES_REVIEW' | 'LOW_RISK';
+
+export const DISPOSITION_LABEL: Record<RiskDisposition, string> = {
+  HIGH_RISK: 'HIGH RISK',
+  REQUIRES_REVIEW: 'REQUIRES REVIEW',
+  LOW_RISK: 'LOW RISK',
+};
 
 export interface RiskResult {
   score: number;
@@ -64,6 +96,13 @@ export interface RiskResult {
   recommendation: string;
   /** Containment assembly class indicated by the hazard, per the ordinance. */
   requiredProtection: string | null;
+  /** All three deterministic rules, fired or not — the Risk Indicators panel. */
+  rules: RiskRule[];
+  /** Just the ones that fired, in rule order. */
+  firedRules: RiskRule[];
+  disposition: RiskDisposition;
+  /** One plain-English bullet per fired rule, for the "why" list. */
+  riskReasons: string[];
 }
 
 const TIER_FLOOR: { tier: RiskTier; min: number }[] = [
@@ -78,39 +117,17 @@ export function tierForScore(score: number): RiskTier {
 }
 
 /**
- * What the assessment asserts for a category once the inspector has had their
- * say. Confirmed outranks the model; rejected overrides it to false.
- * `needs_field_visit` leaves the model's claim standing but does NOT count as
- * human verification — nothing has been determined yet.
+ * Re-exported from ./riskShared, where it now lives so the deterministic rule
+ * layer can use it without a circular import. Kept exported here because this
+ * is where callers have always found it.
  */
-export function effectiveDetection(
-  findings: AssessmentFindings,
-  reviews: Record<FindingCategory, CategoryReview>,
-  category: FindingCategory
-): { detected: boolean; humanConfirmed: boolean; pendingField: boolean } {
-  const review = reviews[category];
-  if (review.status === 'confirmed')
-    return { detected: true, humanConfirmed: true, pendingField: false };
-  if (review.status === 'rejected')
-    return { detected: false, humanConfirmed: true, pendingField: false };
-  if (review.status === 'needs_field_visit')
-    return { detected: findings[category].detected, humanConfirmed: false, pendingField: true };
-  return { detected: findings[category].detected, humanConfirmed: false, pendingField: false };
-}
-
-function nearestRegistryTier(wellMatch: WellDatasetMatch | null) {
-  if (!wellMatch?.matched) return null;
-  const placed = wellMatch.records
-    .map((r) => r.distanceMeters)
-    .filter((d): d is number => d !== undefined);
-  if (placed.length === 0) return null;
-  return classifyRelevance(Math.min(...placed));
-}
+export { effectiveDetection };
 
 export interface RiskInputs {
   findings: AssessmentFindings | null;
   reviews: Record<FindingCategory, CategoryReview>;
-  wellMatch: WellDatasetMatch | null;
+  /** Containment determinations from services/wellFusion. Null = never run. */
+  containment: WellContainmentSummary | null;
   cis: CisRecord;
   consumption: ConsumptionProfile;
 }
@@ -118,21 +135,39 @@ export interface RiskInputs {
 export function assessRisk({
   findings,
   reviews,
-  wellMatch,
+  containment,
   cis,
   consumption,
 }: RiskInputs): RiskResult {
   if (!findings) {
+    /*
+     * No imagery analysis yet. The registry and the CIS can still settle
+     * Rule 1 on their own, so the rules are evaluated even here — a parcel
+     * with a well permit on file is HIGH before any model runs. What it is
+     * not, in the absence of imagery, is LOW.
+     */
+    const rules = evaluateRiskRules({ findings: null, reviews, containment, cis });
+    const fired = triggeredRules(rules);
     return {
       score: 0,
-      tier: 'LOW',
+      tier: fired.length > 0 ? 'HIGH' : 'LOW',
       factors: [],
       activeFactors: [],
       mitigations: [],
       reviewCoverage: 0,
-      headline: 'No assessment has been run for this property yet.',
-      recommendation: 'Run the AI assessment to generate a risk profile.',
+      headline:
+        fired.length > 0
+          ? 'Records alone indicate a cross-connection hazard.'
+          : 'No assessment has been run for this property yet.',
+      recommendation:
+        fired.length > 0
+          ? RECOMMENDATIONS.HIGH
+          : 'Run the AI assessment to generate a risk profile.',
       requiredProtection: null,
+      rules,
+      firedRules: fired,
+      disposition: fired.length > 0 ? 'HIGH_RISK' : 'REQUIRES_REVIEW',
+      riskReasons: fired.map(ruleReason),
     };
   }
 
@@ -141,16 +176,30 @@ export function assessRisk({
   const backflow = effectiveDetection(findings, reviews, 'backflowAssemblies');
   const meters = effectiveDetection(findings, reviews, 'meters');
 
-  const registryTier = nearestRegistryTier(wellMatch);
+  /*
+   * ---- Rule 1: one auxiliary-supply factor, strongest evidence wins --------
+   *
+   * DISTANCE NO LONGER SCORES ANYTHING. This factor previously awarded 28, 14
+   * or 5 points on a sliding scale of metres from the property's coordinate, so
+   * a completion record 400m away — on somebody else's land, several parcels
+   * over — contributed 5 points to this property's score, and one at 40m
+   * contributed 28 and pushed it to HIGH.
+   *
+   * The client requirement is containment, not proximity: "a nearby well is NOT
+   * sufficient". So the only registry evidence that scores is a record
+   * DETERMINED to be on this parcel, by identifier match or by boundary test.
+   * Everything else contributes zero and, where it is unresolved rather than
+   * settled, routes to review through `containmentReview` below instead.
+   */
+  const onParcelRecord = containment?.onParcel[0] ?? null;
 
-  // ---- Rule 1: one auxiliary-supply factor, strongest evidence wins --------
   const wellEvidence: { weight: number; source: RiskFactor['source']; detail: string } | null =
     wells.detected
       ? {
           weight: 30,
-          source: registryTier ? 'Combined' : 'Imagery',
-          detail: registryTier
-            ? 'A well is visible on site and a completion record exists nearby. Both point at the same auxiliary supply.'
+          source: onParcelRecord ? 'Combined' : 'Imagery',
+          detail: onParcelRecord
+            ? 'A well is visible on site and a registry record is registered to this parcel. Both point at the same auxiliary supply.'
             : 'A well or pump house is visible on site.',
         }
       : cis.wellPermitOnFile
@@ -159,42 +208,54 @@ export function assessRisk({
             source: 'System of record',
             detail: 'A well permit is on file for this parcel.',
           }
-        : registryTier === 'on_parcel'
+        : onParcelRecord
           ? {
               weight: 28,
               source: 'Registry',
-              detail: 'A completion record is registered on or adjacent to this parcel.',
+              detail:
+                onParcelRecord.method === 'apn'
+                  ? 'A registry record names this parcel as the well location.'
+                  : 'A registry record falls inside this parcel boundary.',
             }
-          : registryTier === 'nearby'
-            ? {
-                weight: 14,
-                source: 'Registry',
-                detail:
-                  'A completion record sits a few properties away. Indicative of a well district, not of this parcel.',
-              }
-            : registryTier === 'distant'
-              ? {
-                  weight: 5,
-                  source: 'Registry',
-                  detail: 'Completion records exist in the surrounding area only.',
-                }
-              : null;
+          : null;
 
-  // ---- Rule 3: meter count from the CIS, disagreement scored separately ----
+  /*
+   * ---- Rule 3: meter count from the CIS, disagreement scored separately ----
+   *
+   * `meters.analysed` gates the comparison. With no street-level imagery there
+   * is no observation to disagree with the record, so there is no discrepancy
+   * to score — only an unanswered question, which the disposition reports.
+   */
   const recordedMeters = cis.meterCount;
-  const observedMeters = findings.meters.detected ? findings.meters.count : 0;
-  const meterDiscrepancy = observedMeters > recordedMeters && recordedMeters > 0;
+  const observedMeters = meters.analysed && findings.meters.detected ? findings.meters.count : 0;
+  const meterDiscrepancy = meters.analysed && observedMeters > recordedMeters && recordedMeters > 0;
 
+  /*
+   * Protection: absence of evidence is not evidence of protection, and it is
+   * not evidence of its absence either.
+   *
+   * `backflow.detected` is false both when the model looked and saw no
+   * assembly AND when no street-level imagery was ever supplied. Treating the
+   * second as "unprotected" fired the +22 unprotected-hazard factor against an
+   * assembly nobody had looked for — a 22-point penalty for missing imagery
+   * rather than for a missing device. When the category was not analysed the
+   * CIS record is the only evidence there is, so it decides alone.
+   */
   const assemblyOnFile = cis.backflowAssembly.present;
-  const assemblyProtects = assemblyOnFile || backflow.detected;
+  const assemblyProtects = assemblyOnFile || (backflow.analysed && backflow.detected);
+  const assemblyUnknown = !assemblyOnFile && !backflow.analysed;
   const testOverdue = isTestOverdue(cis);
 
+  // Same reasoning for the hazard itself: an unexamined tank is not an absent tank.
   const hazardPresent =
-    tanks.detected || Boolean(wellEvidence && wellEvidence.weight >= 28) || meterDiscrepancy;
+    (tanks.analysed && tanks.detected) ||
+    Boolean(wellEvidence && wellEvidence.weight >= 28) ||
+    meterDiscrepancy;
 
   const factors: RiskFactor[] = [
     {
       id: 'auxiliary-supply',
+      origin: 'client-specified',
       label: wellEvidence
         ? wellEvidence.weight >= 28
           ? 'Auxiliary water supply indicated'
@@ -211,17 +272,19 @@ export function assessRisk({
     },
     {
       id: 'storage-tank',
+      origin: 'client-specified',
       label: 'Water storage tank on site',
       detail:
         'An above-ground tank can hold non-potable water and be tied into the premise plumbing.',
       impact: 20,
-      active: tanks.detected,
+      active: tanks.analysed && tanks.detected,
       severity: 'high',
       humanConfirmed: tanks.humanConfirmed,
       source: 'Imagery',
     },
     {
       id: 'consumption-signature',
+      origin: 'inferred',
       label: 'Billing pattern suggests an auxiliary supply',
       detail: `Summer usage averages ${consumption.summerAverage.toFixed(1)} kgal against a district median of ${consumption.districtSummerMedian.toFixed(1)} kgal for comparable lots. Outdoor demand appears not to be crossing the meter.`,
       impact: 15,
@@ -232,6 +295,7 @@ export function assessRisk({
     },
     {
       id: 'meter-discrepancy',
+      origin: 'client-specified',
       label: 'Unrecorded service connection',
       detail: `Imagery indicates ${observedMeters} metered services against ${recordedMeters} on file. An unpermitted connection bypasses the utility's protection requirements.`,
       impact: 18,
@@ -242,6 +306,7 @@ export function assessRisk({
     },
     {
       id: 'irrigation',
+      origin: 'inferred',
       // Rule 2: keyed off the metered irrigation service and the permit record,
       // never off the presence of a protective assembly.
       label: 'Dedicated irrigation service',
@@ -255,6 +320,7 @@ export function assessRisk({
     },
     {
       id: 'pool',
+      origin: 'inferred',
       label: 'Pool or spa on record',
       detail: 'Pool fill lines are a recognised residential cross-connection hazard.',
       impact: 8,
@@ -265,9 +331,13 @@ export function assessRisk({
     },
     {
       id: 'unprotected-hazard',
-      label: 'Hazard present with no containment assembly',
-      detail:
-        'A hazard is indicated but no assembly is on file and none was visible on the service.',
+      origin: 'inferred',
+      label: assemblyUnknown
+        ? 'Hazard present, containment not verified'
+        : 'Hazard present with no containment assembly',
+      detail: assemblyUnknown
+        ? 'A hazard is indicated and no assembly is on file. No street-level imagery was analysed, so the service itself has not been checked for one — this scores as unprotected until it is.'
+        : 'A hazard is indicated but no assembly is on file and none was visible on the service.',
       impact: 22,
       active: hazardPresent && !assemblyProtects,
       severity: 'high',
@@ -276,6 +346,7 @@ export function assessRisk({
     },
     {
       id: 'test-overdue',
+      origin: 'inferred',
       label: 'Assembly test overdue',
       detail: `The ${cis.backflowAssembly.type ?? 'assembly'} on file was due for its annual test on ${cis.backflowAssembly.testDueOn}. An untested assembly cannot be relied on.`,
       impact: 12,
@@ -313,7 +384,32 @@ export function assessRisk({
 
   const activeFactors = factors.filter((f) => f.active && f.impact > 0);
   const score = Math.min(100, activeFactors.reduce((sum, f) => sum + f.impact, 0));
-  const tier = tierForScore(score);
+
+  /*
+   * The rule layer applies a FLOOR to the scored tier — it never lowers it.
+   * A tank alone scores 42, one point under the HIGH floor, and would have
+   * been reported MEDIUM; a parcel that scores into CRITICAL on its own stays
+   * CRITICAL. Score says how bad, rules say "at least this bad".
+   */
+  const rules = evaluateRiskRules({ findings, reviews, containment, cis });
+  const fired = triggeredRules(rules);
+  const scoredTier = tierForScore(score);
+  const tier: RiskTier =
+    fired.length > 0 && RISK_RANK[scoredTier] < RISK_RANK.HIGH ? 'HIGH' : scoredTier;
+
+  /*
+   * "Requires review" rather than "low" when the inputs are thin.
+   *
+   * Now driven by each rule's own `analysed` flag rather than by a confidence
+   * heuristic. Every rule must have actually been examined before the property
+   * can be cleared: a parcel with street-level imagery but no aerial tile has
+   * genuinely not been checked for a tank, and reporting LOW there is
+   * indistinguishable from a real clear result — which makes it exactly the
+   * property nobody revisits.
+   */
+  const allRulesAnalysed = rules.every((r) => r.analysed);
+  const disposition: RiskDisposition =
+    fired.length > 0 ? 'HIGH_RISK' : allRulesAnalysed ? 'LOW_RISK' : 'REQUIRES_REVIEW';
 
   const confirmable = activeFactors.filter((f) => f.source !== 'System of record' && f.source !== 'Billing');
   const confirmed = confirmable.filter((f) => f.humanConfirmed).length;
@@ -326,11 +422,48 @@ export function assessRisk({
     activeFactors,
     mitigations,
     reviewCoverage,
-    headline: HEADLINES[tier],
-    recommendation: RECOMMENDATIONS[tier],
+    headline: disposition === 'REQUIRES_REVIEW' ? REVIEW_HEADLINE : HEADLINES[tier],
+    recommendation:
+      disposition === 'REQUIRES_REVIEW' ? REVIEW_RECOMMENDATION : RECOMMENDATIONS[tier],
     requiredProtection: requiredProtectionFor(tier, Boolean(wellEvidence && wellEvidence.weight >= 28)),
+    rules,
+    firedRules: fired,
+    disposition,
+    riskReasons: fired.map(ruleReason),
   };
 }
+
+/**
+ * One bullet per fired rule: what was found, and where it came from. Phrased
+ * for the determination rather than for a log — this text is read by the
+ * customer as well as the inspector.
+ */
+function ruleReason(rule: RiskRule): string {
+  switch (rule.id) {
+    case 'private-well':
+      // Only the registry case adds anything to its evidence string (the well
+      // ID and distance); the other two already read as complete sentences, and
+      // appending them produced "A private well permit is on file for this
+      // parcel — Well permit on file for this parcel."
+      if (rule.source === 'Public well registry') {
+        return `The public well registry indicates an active private well on this parcel (${rule.evidence}).`;
+      }
+      if (rule.source === 'System of record') {
+        return 'A private well permit is on file for this parcel.';
+      }
+      return 'A private well was identified in the supplied imagery.';
+    case 'multiple-meters':
+      return `${rule.evidence} — more than one service is present, which normally indicates a dedicated irrigation line.`;
+    case 'storage-tank':
+      return 'A water storage tank was identified in satellite imagery.';
+  }
+}
+
+const REVIEW_HEADLINE =
+  'Not enough evidence to clear this property — review required.';
+
+const REVIEW_RECOMMENDATION =
+  'None of the hazard rules fired, but at least one input was never checked. Attach imagery and run the well registry lookup before filing a determination; do not record this as low risk on the current evidence.';
 
 /**
  * Indicative containment class. Deliberately conservative and clearly framed as

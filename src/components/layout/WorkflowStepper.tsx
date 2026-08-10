@@ -18,7 +18,7 @@ interface Step {
  */
 const STEPS: Step[] = [
   { stage: 'overview', label: 'Property', hint: 'Record, billing & imagery' },
-  { stage: 'processing', label: 'AI Analysis', hint: 'Vision model & registry' },
+  { stage: 'processing', label: 'AI Assessment', hint: 'Image analysis & well registry' },
   { stage: 'assessment', label: 'Review', hint: 'Findings & determination' },
   { stage: 'report', label: 'Determination', hint: 'Risk & customer notice' },
 ];

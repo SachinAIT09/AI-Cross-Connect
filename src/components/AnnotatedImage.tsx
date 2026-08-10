@@ -32,19 +32,26 @@ interface AnnotatedImageGridProps {
 /**
  * The image evidence view.
  *
- * NOTE ON A REMOVED FEATURE: this component previously drew labelled bounding
- * boxes over each photo. Those box positions were generated from a hash of the
- * image id — the vision model returns per-category assertions with no
- * coordinates whatsoever, so nothing about where a box sat was real.
+ * ON THE OVERLAY, AND WHY IT IS BACK.
  *
- * Even captioned as illustrative, drawing a rectangle around a patch of roof
- * and labelling it "Tank 82%" asserts a localisation capability that does not
- * exist, and it does so in the direction of overselling. It has been replaced
- * with an honest presentation: the imagery as supplied, and a detection panel
- * stating what the model reported across the set as a whole.
+ * An early revision drew labelled boxes whose positions came from a hash of the
+ * image id — pure decoration asserting a localisation the system did not
+ * perform. They were removed, and the note left here said an overlay could
+ * return "if a detection model that emits real coordinates is introduced —
+ * earned rather than implied".
  *
- * If a detection model that emits real coordinates is introduced later, an
- * overlay can come back — earned rather than implied.
+ * That condition is now met. The vision prompt asks for normalised
+ * `[x0,y0,x1,y1]` boxes per detected asset, `visionPrompt.normalizeRegions`
+ * discards anything malformed or zero-area rather than clamping it into
+ * existence, and each region carries the id of the image it belongs to. What is
+ * drawn is model output.
+ *
+ * Two constraints stay, because the coordinates are real but not precise —
+ * localisation is markedly weaker than classification on this model:
+ *   1. A box renders ONLY where the model returned one. No region, no
+ *      rectangle; the detection panel below still reports the finding.
+ *   2. Every box is captioned as an ESTIMATE, in the UI and in the report. A
+ *      tight rectangle otherwise implies a precision these numbers do not have.
  */
 export const AnnotatedImageGrid = ({
   images,
@@ -72,7 +79,7 @@ export const AnnotatedImageGrid = ({
         <p className="emptystate-title">No imagery attached</p>
         <p className="emptystate-text">
           Add satellite, street-view or drive-by photography on the property overview to see the
-          evidence the model worked from.
+          evidence the assessment worked from.
         </p>
       </div>
     );
@@ -81,12 +88,29 @@ export const AnnotatedImageGrid = ({
   const categories = findings ? (Object.keys(CATEGORY_LABELS) as FindingCategory[]) : [];
   const detected = categories.filter((c) => findings![c].detected);
 
+  /*
+   * Regions, keyed by the image they belong to. Built once rather than filtered
+   * per frame, and tagged with the category so the box can be coloured and
+   * labelled by what it claims to be.
+   */
+  const regionsByImage = new Map<string, { label: string; category: FindingCategory; box: number[] }[]>();
+  if (findings) {
+    for (const category of categories) {
+      for (const region of findings[category].regions) {
+        const list = regionsByImage.get(region.imageId) ?? [];
+        list.push({ label: region.label, category, box: region.box });
+        regionsByImage.set(region.imageId, list);
+      }
+    }
+  }
+  const totalRegions = [...regionsByImage.values()].reduce((n, r) => n + r.length, 0);
+
   return (
     <div className="detectview">
       <div className="detectview-bar">
         <span className="detectview-count">
           <ScanSearch size={14} />
-          {images.length} image{images.length === 1 ? '' : 's'} analysed as one set
+          {images.length} image{images.length === 1 ? '' : 's'} analysed
         </span>
         <span className="detectview-tally">
           {detected.length} of {categories.length || 4} categories flagged
@@ -97,10 +121,29 @@ export const AnnotatedImageGrid = ({
         {images.map((img) => {
           const meta = SOURCE_META[img.sourceType];
           const Icon = meta.icon;
+          const regions = regionsByImage.get(img.id) ?? [];
           return (
             <figure key={img.id} className="detectframe">
               <div className="detectframe-canvas">
                 <img src={img.dataUrl} alt={img.fileName} />
+                {/*
+                  Percentages, not pixels — boxes are normalised 0–1, so they
+                  track the rendered size without measuring the image.
+                */}
+                {regions.map((r, i) => (
+                  <span
+                    key={`${r.category}-${i}`}
+                    className={clsx('detectbox', `is-${r.category}`)}
+                    style={{
+                      left: `${r.box[0] * 100}%`,
+                      top: `${r.box[1] * 100}%`,
+                      width: `${(r.box[2] - r.box[0]) * 100}%`,
+                      height: `${(r.box[3] - r.box[1]) * 100}%`,
+                    }}
+                  >
+                    <span className="detectbox-label">{r.label}</span>
+                  </span>
+                ))}
                 <span className="detectframe-source">
                   <Icon size={12} />
                   {meta.label}
@@ -110,15 +153,28 @@ export const AnnotatedImageGrid = ({
                 <span className="detectframe-name" title={img.fileName}>
                   {img.fileName}
                 </span>
+                {regions.length > 0 && (
+                  <span className="detectframe-regions">
+                    {regions.length} estimated region{regions.length === 1 ? '' : 's'}
+                  </span>
+                )}
               </figcaption>
             </figure>
           );
         })}
       </div>
 
+      {totalRegions > 0 && (
+        <p className="detectview-note">
+          Boxes are <strong>estimated regions</strong>, returned by the image analysis alongside
+          each detection. They indicate roughly where an asset is believed to sit and are not a
+          survey-grade location — treat the detection as the finding and the box as a pointer.
+        </p>
+      )}
+
       {findings && (
         <div className="detectpanel">
-          <p className="riskpanel-label">Reported across this image set</p>
+          <p className="riskpanel-label">Reported by source</p>
           <ul className="detectpanel-list">
             {categories.map((c) => {
               const d = findings[c];
@@ -127,18 +183,31 @@ export const AnnotatedImageGrid = ({
                   key={c}
                   className={clsx(
                     'detectpanel-row',
+                    !d.analysed && 'is-unanalysed',
                     d.detected && (d.confidence >= HIGH_CONFIDENCE ? 'is-strong' : 'is-weak')
                   )}
                 >
                   <span className="detectpanel-key">{SHORT_LABEL[c]}</span>
                   <span className="detectpanel-body">
                     <strong>
-                      {d.detected ? 'Reported present' : 'Not reported'}
+                      {/*
+                        A category whose imagery was never supplied says so.
+                        "Not reported" would claim the model looked and found
+                        nothing, which is a different and much stronger claim.
+                      */}
+                      {!d.analysed
+                        ? 'Not analysed — no imagery of this kind supplied'
+                        : d.detected
+                          ? 'Reported present'
+                          : 'Not reported'}
                       {c === 'meters' && d.detected && ` · ${findings.meters.count} visible`}
+                      {d.analysed && d.source && (
+                        <span className="detectpanel-src">{SOURCE_META[d.source].label}</span>
+                      )}
                     </strong>
                     {d.notes.trim() && <p>{d.notes}</p>}
                   </span>
-                  <StrengthMeter confidence={d.confidence} />
+                  {d.analysed && <StrengthMeter confidence={d.confidence} />}
                 </li>
               );
             })}
@@ -147,9 +216,9 @@ export const AnnotatedImageGrid = ({
       )}
 
       <p className="detectview-note">
-        Detections apply to the image set as a whole. The model returns per-category assertions
-        without coordinates, so no bounding boxes are drawn — a box would imply a localisation this
-        system does not perform.
+        Street-level and aerial imagery are analysed in separate passes, so each finding above is
+        attributed to the viewpoint that produced it. A category with no imagery of its kind is
+        reported as not analysed rather than as clear.
       </p>
     </div>
   );
