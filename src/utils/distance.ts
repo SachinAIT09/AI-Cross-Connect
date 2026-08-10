@@ -1,4 +1,23 @@
-export type RelevanceTier = 'on_parcel' | 'nearby' | 'distant';
+/*
+ * Distance PRESENTATION only.
+ *
+ * THE 50-METRE PROXY THAT USED TO LIVE HERE HAS BEEN DELETED.
+ *
+ * `classifyRelevance` returned a tier literally named `on_parcel` for anything
+ * within 50 metres of the property's coordinate, and `RELEVANCE_LABELS` read
+ * "Likely on/adjacent to this parcel" — a phrase that answers "on" and
+ * "adjacent" simultaneously, when the client requirement turns entirely on
+ * telling them apart. That one function gated the well risk rule, graded the
+ * score 28/14/5 by distance band, captioned the registry table and phrased the
+ * narrative. A well 40m away — the neighbour's, on any normal lot — scored HIGH.
+ *
+ * It is DELETED rather than deprecated, so it cannot be imported again. The
+ * question it pretended to answer is now answered by utils/containment.ts,
+ * against a real assessor parcel boundary or the registry's own parcel
+ * identifier, via services/wellFusion.ts.
+ *
+ * What remains here presents evidence and decides nothing.
+ */
 
 const METERS_PER_FOOT = 0.3048;
 
@@ -18,32 +37,3 @@ export function formatDistance(meters: number): string {
 export function osmPointUrl(lat: number, lng: number): string {
   return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=18/${lat}/${lng}`;
 }
-
-export function classifyRelevance(meters: number): RelevanceTier {
-  if (meters <= 50) return 'on_parcel';
-  if (meters <= 300) return 'nearby';
-  return 'distant';
-}
-
-export const RELEVANCE_LABELS: Record<RelevanceTier, string> = {
-  on_parcel: 'Likely on/adjacent to this parcel',
-  nearby: 'Same immediate area (a few properties over)',
-  distant: 'Distant — same general area only',
-};
-
-/** Short forms for the fixed-width bar-chart label column, which can't fit the sentences above. */
-export const RELEVANCE_SHORT_LABELS: Record<RelevanceTier, string> = {
-  on_parcel: 'On/adjacent parcel',
-  nearby: 'Same immediate area',
-  distant: 'Distant only',
-};
-
-/**
- * Same green/amber/neutral semantics as before — only the classes changed, from
- * light-theme Tailwind (unreadable on the dark surface) to the shared .pill variants.
- */
-export const RELEVANCE_BADGE_CLASSES: Record<RelevanceTier, string> = {
-  on_parcel: 'pill low',
-  nearby: 'pill mod',
-  distant: 'pill neutral',
-};

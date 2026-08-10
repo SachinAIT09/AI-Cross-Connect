@@ -22,6 +22,8 @@ import {
 import { geocodeAddress } from './services/geocode';
 import { exportAssessmentAsCsv, exportAssessmentAsJson } from './services/exportAssessment';
 import { runAssessment } from './services/assessmentRun';
+import type { WellContainmentSummary } from './services/wellFusion';
+import { resolveWellContainment } from './services/wellFusion';
 import { assessRisk } from './utils/risk';
 import { buildSummary } from './utils/summary';
 import { Cancelled, mapWithConcurrency } from './utils/concurrency';
@@ -69,6 +71,7 @@ function newAssessment(): PropertyAssessment {
     aiFindings: null,
     reviews: emptyReviews(),
     wellMatch: null,
+    containment: null,
     status: 'idle',
     error: null,
     handoffs: [],
@@ -118,6 +121,39 @@ function stageFromHash(): WorkflowStage {
  * model latency, not by ours.
  */
 const BATCH_CONCURRENCY = 4;
+
+/**
+ * What the registry lookup reports back to the inspector.
+ *
+ * The old wording was `"3 records found within ~1 mile"`, which answered a
+ * question nobody asked and let a reader infer the one they did. This leads
+ * with the on-parcel answer and keeps the radius count as supporting context,
+ * because "records nearby" and "a well on this parcel" are different facts and
+ * only the second one is a finding.
+ *
+ * `undetermined` is stated as its own outcome, never folded into the negative.
+ */
+function containmentMessage(
+  match: { matched: boolean; recordCount: number; truncated: boolean },
+  containment: WellContainmentSummary
+): string {
+  const nearby = match.matched
+    ? `${describeRecordCount(match)} within ${DEFAULT_RADIUS_LABEL}`
+    : `no records within ${DEFAULT_RADIUS_LABEL}`;
+
+  switch (containment.overall) {
+    case 'on_parcel_by_apn':
+      return `Well registered to this parcel — ${nearby}.`;
+    case 'on_parcel':
+      return `Well found on this parcel — ${nearby}.`;
+    case 'ambiguous':
+      return `A well sits on this parcel's boundary and needs review — ${nearby}.`;
+    case 'off_parcel':
+      return `No well on this parcel — ${nearby}, all off-parcel.`;
+    default:
+      return `On-parcel status could not be determined — ${nearby}.`;
+  }
+}
 
 function App() {
   // The work queue is the landing surface: the software tells the inspector
@@ -301,6 +337,7 @@ function App() {
         aiFindings: stored.findings,
         reviews: stored.reviews,
         wellMatch: stored.wellMatch,
+        containment: stored.containment ?? null,
         // A reopened determination still knows where it was sent.
         handoffs: stored.handoffs ?? [],
         status: 'ready',
@@ -662,20 +699,34 @@ function App() {
     const issuedFor = activePropertyIdRef.current;
     setWellLookupBusy(true);
     try {
-      const match = await resolveWellProvider(wellProviderKey).lookup({
+      const provider = resolveWellProvider(wellProviderKey);
+      const match = await provider.lookup({
         latitude: assessment.latitude,
         longitude: assessment.longitude,
+      });
+      /*
+       * The lookup answers "what is near this coordinate". The client's question
+       * is "is a well ON this parcel", and only fusion answers that — by parcel
+       * identifier where the registry publishes one, otherwise by testing the
+       * coordinate against a fetched assessor boundary.
+       */
+      const containment = await resolveWellContainment({
+        property: {
+          latitude: assessment.latitude,
+          longitude: assessment.longitude,
+          parcelNumber: property?.parcelNumber || null,
+        },
+        provider,
+        match,
       });
       if (activePropertyIdRef.current !== issuedFor) {
         return { ok: false, message: 'Registry lookup cancelled — a different property was opened.' };
       }
-      setAssessment((prev) => ({ ...prev, wellMatch: match, error: null }));
+      setAssessment((prev) => ({ ...prev, wellMatch: match, containment, error: null }));
       setMatchProviderKey(wellProviderKey);
       return {
         ok: true,
-        message: match.matched
-          ? `${describeRecordCount(match)} found within ${DEFAULT_RADIUS_LABEL}.`
-          : 'No records matched in the selected region.',
+        message: containmentMessage(match, containment),
       };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Well dataset lookup failed';
@@ -802,16 +853,22 @@ function App() {
       assessRisk({
         findings: assessment.aiFindings,
         reviews: assessment.reviews,
-        wellMatch: assessment.wellMatch,
+        containment: assessment.containment,
         cis: property?.cis ?? DEMO_PROPERTIES[0].cis,
         consumption: property?.consumption ?? DEMO_PROPERTIES[0].consumption,
       }),
-    [assessment.aiFindings, assessment.reviews, assessment.wellMatch, property]
+    [assessment.aiFindings, assessment.reviews, assessment.containment, property]
   );
 
   const summary = useMemo(
     () =>
-      buildSummary(assessment.aiFindings, assessment.wellMatch, risk, assessment.images.length, {
+      buildSummary(
+        assessment.aiFindings,
+        assessment.wellMatch,
+        assessment.containment,
+        risk,
+        assessment.images.length,
+        {
         recordedMeters: property?.cis.meterCount ?? 0,
         assemblyOnFile: property?.cis.backflowAssembly.present ?? false,
         consumptionSignal: property?.consumption.signal ?? 'insufficient-data',
@@ -822,7 +879,14 @@ function App() {
         monthlyBill: property?.billing.totalMonthly ?? null,
         serviceStatus: property?.customer.serviceStatus,
       }),
-    [assessment.aiFindings, assessment.wellMatch, risk, assessment.images.length, property]
+    [
+      assessment.aiFindings,
+      assessment.wellMatch,
+      assessment.containment,
+      risk,
+      assessment.images.length,
+      property,
+    ]
   );
 
   const history = property

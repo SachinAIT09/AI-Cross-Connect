@@ -1,11 +1,10 @@
+import type { WellContainmentSummary } from '../services/wellFusion';
 import type {
   AssessmentFindings,
   CategoryReview,
   FindingCategory,
-  WellDatasetMatch,
 } from '../types/assessment';
 import type { CisRecord, ConsumptionProfile, RiskTier } from '../types/platform';
-import { classifyRelevance } from './distance';
 import { isTestOverdue } from './reconcile';
 import { RISK_RANK, effectiveDetection } from './riskShared';
 import { evaluateRiskRules, triggeredRules } from './riskRules';
@@ -114,19 +113,11 @@ export function tierForScore(score: number): RiskTier {
  */
 export { effectiveDetection };
 
-function nearestRegistryTier(wellMatch: WellDatasetMatch | null) {
-  if (!wellMatch?.matched) return null;
-  const placed = wellMatch.records
-    .map((r) => r.distanceMeters)
-    .filter((d): d is number => d !== undefined);
-  if (placed.length === 0) return null;
-  return classifyRelevance(Math.min(...placed));
-}
-
 export interface RiskInputs {
   findings: AssessmentFindings | null;
   reviews: Record<FindingCategory, CategoryReview>;
-  wellMatch: WellDatasetMatch | null;
+  /** Containment determinations from services/wellFusion. Null = never run. */
+  containment: WellContainmentSummary | null;
   cis: CisRecord;
   consumption: ConsumptionProfile;
 }
@@ -134,7 +125,7 @@ export interface RiskInputs {
 export function assessRisk({
   findings,
   reviews,
-  wellMatch,
+  containment,
   cis,
   consumption,
 }: RiskInputs): RiskResult {
@@ -145,7 +136,7 @@ export function assessRisk({
      * with a well permit on file is HIGH before any model runs. What it is
      * not, in the absence of imagery, is LOW.
      */
-    const rules = evaluateRiskRules({ findings: null, reviews, wellMatch, cis });
+    const rules = evaluateRiskRules({ findings: null, reviews, containment, cis });
     const fired = triggeredRules(rules);
     return {
       score: 0,
@@ -175,16 +166,30 @@ export function assessRisk({
   const backflow = effectiveDetection(findings, reviews, 'backflowAssemblies');
   const meters = effectiveDetection(findings, reviews, 'meters');
 
-  const registryTier = nearestRegistryTier(wellMatch);
+  /*
+   * ---- Rule 1: one auxiliary-supply factor, strongest evidence wins --------
+   *
+   * DISTANCE NO LONGER SCORES ANYTHING. This factor previously awarded 28, 14
+   * or 5 points on a sliding scale of metres from the property's coordinate, so
+   * a completion record 400m away — on somebody else's land, several parcels
+   * over — contributed 5 points to this property's score, and one at 40m
+   * contributed 28 and pushed it to HIGH.
+   *
+   * The client requirement is containment, not proximity: "a nearby well is NOT
+   * sufficient". So the only registry evidence that scores is a record
+   * DETERMINED to be on this parcel, by identifier match or by boundary test.
+   * Everything else contributes zero and, where it is unresolved rather than
+   * settled, routes to review through `containmentReview` below instead.
+   */
+  const onParcelRecord = containment?.onParcel[0] ?? null;
 
-  // ---- Rule 1: one auxiliary-supply factor, strongest evidence wins --------
   const wellEvidence: { weight: number; source: RiskFactor['source']; detail: string } | null =
     wells.detected
       ? {
           weight: 30,
-          source: registryTier ? 'Combined' : 'Imagery',
-          detail: registryTier
-            ? 'A well is visible on site and a completion record exists nearby. Both point at the same auxiliary supply.'
+          source: onParcelRecord ? 'Combined' : 'Imagery',
+          detail: onParcelRecord
+            ? 'A well is visible on site and a registry record is registered to this parcel. Both point at the same auxiliary supply.'
             : 'A well or pump house is visible on site.',
         }
       : cis.wellPermitOnFile
@@ -193,26 +198,16 @@ export function assessRisk({
             source: 'System of record',
             detail: 'A well permit is on file for this parcel.',
           }
-        : registryTier === 'on_parcel'
+        : onParcelRecord
           ? {
               weight: 28,
               source: 'Registry',
-              detail: 'A completion record is registered on or adjacent to this parcel.',
+              detail:
+                onParcelRecord.method === 'apn'
+                  ? 'A registry record names this parcel as the well location.'
+                  : 'A registry record falls inside this parcel boundary.',
             }
-          : registryTier === 'nearby'
-            ? {
-                weight: 14,
-                source: 'Registry',
-                detail:
-                  'A completion record sits a few properties away. Indicative of a well district, not of this parcel.',
-              }
-            : registryTier === 'distant'
-              ? {
-                  weight: 5,
-                  source: 'Registry',
-                  detail: 'Completion records exist in the surrounding area only.',
-                }
-              : null;
+          : null;
 
   /*
    * ---- Rule 3: meter count from the CIS, disagreement scored separately ----
@@ -378,7 +373,7 @@ export function assessRisk({
    * been reported MEDIUM; a parcel that scores into CRITICAL on its own stays
    * CRITICAL. Score says how bad, rules say "at least this bad".
    */
-  const rules = evaluateRiskRules({ findings, reviews, wellMatch, cis });
+  const rules = evaluateRiskRules({ findings, reviews, containment, cis });
   const fired = triggeredRules(rules);
   const scoredTier = tierForScore(score);
   const tier: RiskTier =

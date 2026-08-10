@@ -1,3 +1,4 @@
+import type { WellContainmentSummary } from '../services/wellFusion';
 import type {
   AssessmentFindings,
   Detection,
@@ -7,7 +8,6 @@ import type {
 import type { RiskResult } from './risk';
 import { DISPOSITION_LABEL } from './risk';
 import { HIGH_CONFIDENCE } from './confidence';
-import { classifyRelevance, formatDistance } from './distance';
 import { formatMoney } from './billing';
 
 /**
@@ -46,6 +46,7 @@ function joinNaturally(parts: string[]): string {
 export function buildSummary(
   findings: AssessmentFindings | null,
   wellMatch: WellDatasetMatch | null,
+  containment: WellContainmentSummary | null,
   risk: RiskResult,
   imageCount: number,
   context?: {
@@ -97,17 +98,34 @@ export function buildSummary(
   const analysedCategories = (Object.values(findings) as Detection[]).filter((d) => d.analysed);
   const nothingAnalysed = analysedCategories.length === 0;
 
-  // ---- registry corroboration ----------------------------------------------
-  const placed = (wellMatch?.records ?? [])
-    .map((r) => r.distanceMeters)
-    .filter((d): d is number => d !== undefined);
-  const nearest = placed.length > 0 ? Math.min(...placed) : null;
-  const registryPhrase =
-    wellMatch?.matched && nearest !== null
-      ? classifyRelevance(nearest) === 'on_parcel'
-        ? `a registered well ${formatDistance(nearest)} away`
-        : `a registered well within ${formatDistance(nearest)}`
-      : null;
+  /*
+   * ---- registry corroboration ---------------------------------------------
+   *
+   * Phrased from the CONTAINMENT determination, not from distance. The previous
+   * wording chose between "a registered well 40m away" and "within 400m" on a
+   * 50m threshold, so a neighbour's well was narrated as this property's.
+   *
+   * `undetermined` gets its own phrase rather than being dropped. Saying
+   * nothing would leave the narrative reading as a clean result on a parcel
+   * where the question was never answered.
+   */
+  const registryPhrase = (() => {
+    if (!containment) return null;
+    switch (containment.overall) {
+      case 'on_parcel_by_apn':
+        return 'a registered well recorded against this parcel';
+      case 'on_parcel':
+        return 'a registered well inside the parcel boundary';
+      case 'ambiguous':
+        return "a registered well on this parcel's boundary, unresolved";
+      case 'undetermined':
+        return containment.recordCount > 0
+          ? 'registered wells nearby whose parcel could not be determined'
+          : null;
+      default:
+        return null;
+    }
+  })();
 
   // ---- headline ------------------------------------------------------------
   /*

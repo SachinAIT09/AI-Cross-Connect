@@ -5,7 +5,6 @@ import type {
   PropertyAssessment,
 } from '../types/assessment';
 import { isReviewStale } from '../types/assessment';
-import { classifyRelevance, RELEVANCE_LABELS } from '../utils/distance';
 import type { BillingRecord, CisRecord, CustomerAccount } from '../types/platform';
 import { reconcileBackflow, reconcileMeters } from '../utils/reconcile';
 import { FindingCard } from './FindingCard';
@@ -43,13 +42,22 @@ export const ReviewForm = ({
 }: ReviewFormProps) => {
   const findings = assessment.aiFindings;
 
-  const nearestWellRecord = assessment.wellMatch?.records.find(
-    (r) => r.distanceMeters !== undefined
-  );
-  const wellsRecordsTag =
-    assessment.wellMatch?.matched && nearestWellRecord?.distanceMeters !== undefined
-      ? `Well log · ${RELEVANCE_LABELS[classifyRelevance(nearestWellRecord.distanceMeters)].toLowerCase()}`
-      : null;
+  /*
+   * The registry tag states the CONTAINMENT determination, not a distance band.
+   * It previously read "Well log · likely on/adjacent to this parcel" off a 50m
+   * threshold — a phrase that answered "on" and "adjacent" simultaneously when
+   * the whole requirement turns on telling them apart.
+   */
+  const containment = assessment.containment;
+  const wellsRecordsTag = containment
+    ? containment.overall === 'on_parcel' || containment.overall === 'on_parcel_by_apn'
+      ? 'Well log · on this parcel'
+      : containment.overall === 'ambiguous'
+        ? 'Well log · on the boundary, unresolved'
+        : containment.overall === 'off_parcel'
+          ? 'Well log · none on this parcel'
+          : 'Well log · on-parcel status undetermined'
+    : null;
 
   if (!findings) {
     return (

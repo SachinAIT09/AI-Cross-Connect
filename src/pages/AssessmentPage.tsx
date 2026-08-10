@@ -341,7 +341,7 @@ export const AssessmentPage = ({
             </div>
           )}
           {assessment.wellMatch ? (
-            <WellMatchPanel match={assessment.wellMatch} />
+            <WellMatchPanel match={assessment.wellMatch} containment={assessment.containment} />
           ) : (
             <div className="emptystate">
               <Waves size={26} />

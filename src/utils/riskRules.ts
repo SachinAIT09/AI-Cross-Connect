@@ -1,6 +1,7 @@
-import type { AssessmentFindings, CategoryReview, FindingCategory, WellDatasetMatch } from '../types/assessment';
+import type { WellContainmentSummary } from '../services/wellFusion';
+import type { WellDetermination } from '../types/wellDetermination';
+import type { AssessmentFindings, CategoryReview, FindingCategory } from '../types/assessment';
 import type { CisRecord } from '../types/platform';
-import { classifyRelevance } from './distance';
 import { effectiveDetection } from './riskShared';
 
 /**
@@ -70,44 +71,70 @@ export interface RiskRule {
 export interface RiskRuleInputs {
   findings: AssessmentFindings | null;
   reviews: Record<FindingCategory, CategoryReview>;
-  wellMatch: WellDatasetMatch | null;
+  /** Containment determinations from services/wellFusion. Null = never run. */
+  containment: WellContainmentSummary | null;
   cis: CisRecord;
 }
 
 /**
- * The nearest registry record, and whether it is close enough to be *this*
- * parcel's well rather than the neighbourhood's. Only `on_parcel` fires the
- * rule — a completion record three streets away is a district signal, and
- * classifying every property in a well district as HIGH would make the
- * classification meaningless.
+ * The registry record determined to be ON this parcel, if any.
+ *
+ * Named for what it does. Its predecessor was called `onParcelWell` while
+ * actually testing whether the nearest record was within fifty metres of the
+ * property's coordinate — a proximity proxy wearing the name of a containment
+ * test. Fifty metres is the neighbour's garden on a narrow lot, and a well on
+ * the neighbour's land is explicitly not a finding.
+ *
+ * This now reads a determination made upstream by services/wellFusion, which is
+ * the only component entitled to assert containment. `ambiguous` and
+ * `undetermined` deliberately do NOT fire the rule and are surfaced separately
+ * — an unresolved question is not a negative finding.
  */
-function onParcelWell(wellMatch: WellDatasetMatch | null) {
-  if (!wellMatch?.matched) return null;
-  const placed = wellMatch.records
-    .map((r) => r.distanceMeters)
-    .filter((d): d is number => d !== undefined);
-  if (placed.length === 0) return null;
-  const nearest = Math.min(...placed);
-  if (classifyRelevance(nearest) !== 'on_parcel') return null;
-  return wellMatch.records.find((r) => r.distanceMeters === nearest) ?? null;
+function determinedOnParcelWell(containment: WellContainmentSummary | null) {
+  if (!containment) return null;
+  return containment.onParcel[0] ?? null;
 }
 
 /**
- * Registry confidence is a function of distance, not a model score — the
- * registry either has a record or it does not. What varies is how confidently
- * that record can be attributed to this parcel.
+ * Confidence in a registry-sourced well finding.
+ *
+ * Derived from HOW the determination was made and how well the source locates a
+ * wellhead — not from raw metres, which was the previous basis and which
+ * measured the wrong thing entirely (distance from the property's coordinate,
+ * on a scale where 30m could be either side of a boundary).
+ *
+ * An identifier match outranks any geometry: the authority is naming the parcel
+ * rather than us inferring it from a point.
  */
-function registryConfidence(distanceMeters: number | undefined): number {
-  if (distanceMeters === undefined) return 0.8;
-  if (distanceMeters <= 15) return 0.97;
-  if (distanceMeters <= 30) return 0.94;
-  return 0.9;
+function registryConfidence(determination: WellDetermination): number {
+  if (determination.method === 'apn') return REGISTRY_CONFIDENCE.identifierMatch;
+  return REGISTRY_CONFIDENCE.geometry[determination.accuracyClass];
 }
+
+/**
+ * Confidence table, keyed by what actually varies. Values are a demonstration
+ * calibration for this POC, not an adopted standard.
+ */
+const REGISTRY_CONFIDENCE = {
+  /** The registry names this parcel. No coordinate involved. */
+  identifierMatch: 0.98,
+  geometry: {
+    parcel_scale: 0.95,
+    driller_report: 0.88,
+    /*
+     * Unreachable in practice: a section-scale record never produces a
+     * geometric determination, because `decideContainment` refuses the test.
+     * Present so the table is total and cannot fall through to `undefined` if
+     * the gate is ever relaxed.
+     */
+    section_scale: 0.5,
+  },
+} as const;
 
 export function evaluateRiskRules({
   findings,
   reviews,
-  wellMatch,
+  containment,
   cis,
 }: RiskRuleInputs): RiskRule[] {
   const wells = findings
@@ -121,22 +148,43 @@ export function evaluateRiskRules({
     : { detected: false, humanConfirmed: false, pendingField: false };
 
   // ---- Rule 1: private well ------------------------------------------------
-  const registryRecord = onParcelWell(wellMatch);
+  const registryRecord = determinedOnParcelWell(containment);
   const permitOnFile = cis.wellPermitOnFile;
   const wellTriggered = Boolean(registryRecord) || permitOnFile || wells.detected;
 
   /*
-   * A negative may only be credited to a source that was actually consulted.
+   * A negative may only be credited to a source that was actually consulted,
+   * AND to a question that was actually answered.
    *
-   * The registry is the authoritative negative, so it is named first when it
-   * ran. It frequently has NOT run — the lookup is optional and non-fatal — and
-   * naming it anyway produced "No on-parcel well in the registry" on parcels
-   * the registry was never asked about. That is the exact failure this rule set
-   * exists to prevent, one level up from the imagery.
+   * The second half is the harder one. The registry running is not the same as
+   * the on-parcel question being settled: the lookup can succeed, return
+   * records, and still leave containment `undetermined` because the county
+   * publishes no parcel boundary or the coordinates are section-scale. The
+   * previous wording said "No on-parcel well found — checked the registry"
+   * whenever the registry had run, which asserted a determination that was
+   * never performed, on a sentence that goes into a filed determination.
    */
-  const registryQueried = wellMatch !== null;
+  const registryQueried = containment !== null;
+  const containmentSettled =
+    containment !== null && containment.overall === 'off_parcel';
+  const containmentUnresolved =
+    containment !== null &&
+    (containment.overall === 'undetermined' || containment.overall === 'ambiguous');
   const imageryQueried = findings?.wells.analysed ?? false;
-  const wellChecked = registryQueried || permitOnFile || imageryQueried;
+  /*
+   * An UNRESOLVED containment dominates every other negative.
+   *
+   * Aerial imagery finding no wellhead is a real observation, but it cannot see
+   * a capped, buried or outbuilding-housed well, and the registry exists
+   * precisely to cover that. So when the registry ran and could not settle the
+   * on-parcel question, this rule reports "not analysed" even though imagery
+   * looked — otherwise a parcel in a county with no published boundary would
+   * come back LOW_RISK on the strength of a photograph, which is the false
+   * clear this whole change exists to remove.
+   */
+  const wellChecked = containmentUnresolved
+    ? false
+    : containmentSettled || permitOnFile || imageryQueried;
 
   const wellSource: RiskRule['source'] = registryRecord
     ? 'Public well registry'
@@ -151,26 +199,43 @@ export function evaluateRiskRules({
             ? 'Aerial imagery'
             : 'Public well registry';
 
-  /** The negative sentence, naming only the sources that spoke. */
+  /**
+   * The negative sentence, naming only the sources that spoke AND only the
+   * question they actually answered.
+   */
   const negativeEvidence = (() => {
     const consulted: string[] = [];
-    if (registryQueried) consulted.push('the registry');
+    if (containmentSettled) consulted.push('the registry, against the parcel boundary');
     if (imageryQueried) consulted.push('aerial imagery');
     // A permit file is always readable, so its absence is always a real check.
     consulted.push('no permit on file');
-    return `No on-parcel well found — checked ${consulted.join(', ')}`;
+    return `No well on this parcel — checked ${consulted.join(', ')}`;
   })();
 
+  /**
+   * What an unresolved containment says. Never a negative, and never silent:
+   * this is the state three of the five registries produce by default, and it
+   * has to read as an open question on the determination.
+   */
+  const unresolvedEvidence = containment
+    ? `Registry returned ${containment.recordCount}${containment.truncated ? '+' : ''} record(s); ` +
+      `on-parcel status could not be determined — ${containment.reviewRequired[0]?.reason ?? 'no parcel boundary available'}`
+    : 'Well registry not yet queried';
+
   const wellEvidence = registryRecord
-    ? `Registry record #${registryRecord.id} at ${Math.round(registryRecord.distanceMeters ?? 0)}m`
+    ? registryRecord.method === 'apn'
+      ? `Registry record #${registryRecord.well.id} is registered to this parcel (${registryRecord.well.apn})`
+      : `Registry record #${registryRecord.well.id} falls inside the parcel boundary`
     : permitOnFile
       ? 'Well permit on file for this parcel'
       : wells.detected
         ? 'Well head or pump house visible in imagery'
-        : wellChecked
-          ? negativeEvidence
-          : // Nothing was consulted — must not read as a negative finding.
-            'Well registry not yet queried';
+        : containmentUnresolved
+          ? unresolvedEvidence
+          : wellChecked
+            ? negativeEvidence
+            : // Nothing was consulted — must not read as a negative finding.
+              'Well registry not yet queried';
 
   // ---- Rule 2: multiple water meters --------------------------------------
   /*
@@ -220,17 +285,29 @@ export function evaluateRiskRules({
       confidence: !wellTriggered
         ? null
         : registryRecord
-          ? registryConfidence(registryRecord.distanceMeters)
+          ? registryConfidence(registryRecord)
           : permitOnFile
             ? 0.99
             : (findings?.wells.confidence ?? null),
       humanConfirmed: wells.humanConfirmed,
-      detail: registryRecord ? `Well ID ${registryRecord.id}` : undefined,
+      detail: registryRecord
+        ? `Well ID ${registryRecord.well.id}${registryRecord.well.permitId ? ` · permit ${registryRecord.well.permitId}` : ''}`
+        : undefined,
       /*
-       * The registry is authoritative on its own — a completed lookup with no
-       * on-parcel record IS a negative finding, imagery or not. So this rule
-       * counts as analysed whenever the registry ran, and only reports "not
-       * analysed" when nothing at all was checked.
+       * A completed lookup is NOT the same as an answered question.
+       *
+       * This previously counted as analysed whenever the registry ran. But the
+       * registry running only tells us what is nearby — the on-parcel question
+       * can still be unresolved because the county publishes no parcel boundary
+       * or the coordinates are section-scale, which is the DEFAULT outcome for
+       * three of the five configured providers.
+       *
+       * So `wellChecked` now requires containment to be genuinely SETTLED
+       * (`off_parcel`), not merely attempted. An unresolved determination
+       * leaves this rule unanalysed, which is what drives REQUIRES_REVIEW
+       * instead of a clear LOW_RISK — the distinction between "we looked and
+       * found nothing" and "we could not look" has to survive all the way to
+       * the disposition.
        */
       analysed: wellChecked,
     },

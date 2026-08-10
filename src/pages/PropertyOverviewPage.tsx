@@ -218,7 +218,7 @@ export const PropertyOverviewPage = ({
           title={wellMatch.source}
           detail={
             wellMatch.matched
-              ? `${describeRecordCount(wellMatch)} found nearby.`
+              ? `${describeRecordCount(wellMatch)} found nearby — see the on-parcel determination below.`
               : 'No records matched in the selected region.'
           }
         />
@@ -565,7 +565,7 @@ export const PropertyOverviewPage = ({
                 </div>
               </div>
             )}
-            <WellMatchPanel match={wellMatch} />
+            <WellMatchPanel match={wellMatch} containment={assessment.containment} />
           </SectionCard>
         )}
 

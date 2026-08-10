@@ -1,3 +1,5 @@
+import type { WellContainmentSummary } from '../services/wellFusion';
+import type { WellAccuracyClass, WellStatusClass } from './wellDetermination';
 export type ImageSourceType = 'satellite' | 'street_view' | 'drive_by';
 
 export interface PropertyImage {
@@ -84,7 +86,27 @@ export interface WellDatasetRecord {
   county?: string;
   latitude?: number;
   longitude?: number;
+  /**
+   * Straight-line metres from the property's coordinate.
+   *
+   * RETAINED AS EVIDENCE ONLY. This no longer decides anything: it does not
+   * gate a rule, it does not contribute to a score, and it is not a proxy for
+   * whether the well is on the parcel. It is shown so an inspector can sanity
+   * check a determination, and nothing downstream may branch on it.
+   */
   distanceMeters?: number;
+  /** The registry's own parcel identifier, where it publishes one. */
+  apn?: string;
+  permitId?: string;
+  status: WellStatusClass;
+  /** The registry's exact wording, kept for audit. Never parsed downstream. */
+  statusRaw?: string;
+  completedAt?: string;
+  useType?: string;
+  depthMeters?: number;
+  sourceUrl?: string;
+  /** This record's accuracy class, after any per-record downgrade. */
+  accuracyClass: WellAccuracyClass;
 }
 
 export type PropertyStatus = 'idle' | 'extracting' | 'ready' | 'error';
@@ -182,6 +204,14 @@ export interface PropertyAssessment {
   aiFindings: AssessmentFindings | null;
   reviews: Record<FindingCategory, CategoryReview>;
   wellMatch: WellDatasetMatch | null;
+  /**
+   * Whether any registry record is ON this parcel.
+   *
+   * Separate from `wellMatch`, which is only ever "records near a coordinate".
+   * Null means the determination has not been attempted — which is NOT the same
+   * as determining that no well is present, and nothing may treat it as such.
+   */
+  containment: WellContainmentSummary | null;
   status: PropertyStatus;
   error: string | null;
   /**

@@ -5,6 +5,8 @@ import type {
   WellDatasetMatch,
   IntegrationHandoff,
 } from '../types/assessment';
+import type { WellAccuracyClass } from '../types/wellDetermination';
+import type { WellContainmentSummary } from '../services/wellFusion';
 
 /**
  * Completed assessments behind the "Recent Assessments" table.
@@ -32,6 +34,15 @@ export interface StoredAssessment {
   findings: AssessmentFindings;
   reviews: Record<FindingCategory, CategoryReview>;
   wellMatch: WellDatasetMatch | null;
+  /**
+   * On-parcel determinations, when the stored run performed them.
+   *
+   * Optional because these fixtures predate containment. Absent reads as
+   * "never determined", which is the truth about them — inventing an on-parcel
+   * verdict for a fabricated coordinate is exactly the fabrication this whole
+   * change exists to remove.
+   */
+  containment?: WellContainmentSummary | null;
   /**
    * Where this determination was transmitted, when it was.
    *
@@ -96,9 +107,17 @@ function decided(
   return { status, decidedAt, decidedBy, note, reasonCode, modelAsserted, modelConfidence };
 }
 
-/** A stored registry result, as the original lookup returned it. */
+/**
+ * A stored registry result, as the original lookup returned it.
+ *
+ * `status: 'unknown'` and the accuracy class are stated per record rather than
+ * defaulted, because both are now load-bearing. These fixtures predate the
+ * fields, and inventing a status for them would put a well condition on a
+ * filed determination that no registry ever reported.
+ */
 function storedMatch(
   source: string,
+  accuracyClass: WellAccuracyClass,
   records: { id: string; county?: string; distanceMeters: number }[],
   caveat: string
 ): WellDatasetMatch {
@@ -108,7 +127,7 @@ function storedMatch(
     recordCount: records.length,
     // These fixtures were all well under the provider cap when they ran.
     truncated: false,
-    records,
+    records: records.map((r) => ({ ...r, status: 'unknown' as const, accuracyClass })),
     caveat,
   };
 }
@@ -157,6 +176,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'South Florida WMD — DBHYDRO Wells & Boreholes',
+      'section_scale',
       [
         { id: 'PB-1147', county: 'Palm Beach', distanceMeters: 412 },
         { id: 'PB-1152', county: 'Palm Beach', distanceMeters: 738 },
@@ -219,6 +239,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'California DWR — Well Completion Reports (OSWCR)',
+      'section_scale',
       [
         { id: '4332', county: 'Stanislaus', distanceMeters: 935 },
         { id: '4333', county: 'Stanislaus', distanceMeters: 935 },
@@ -261,6 +282,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'British Columbia — GWELLS Groundwater Wells Registry',
+      'driller_report',
       [{ id: '88421', distanceMeters: 268 }],
       'Covers British Columbia only — other Canadian provinces/territories maintain separate well registries with no unified national query API.'
     ),
@@ -296,6 +318,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'Ontario — Water Well Information System (WWIS)',
+      'driller_report',
       [],
       'WWIS records are self-reported by well contractors and located to the accuracy the driller recorded — treat a match as "a well was reported nearby", not a surveyed parcel location.'
     ),
@@ -328,6 +351,7 @@ export const COMPLETED_ASSESSMENTS: StoredAssessment[] = [
     },
     wellMatch: storedMatch(
       'California DWR — Well Completion Reports (OSWCR)',
+      'section_scale',
       [],
       'CA OSWCR records are spatially approximate (often centered on a 1-mile PLSS section), so a match indicates a reported well nearby, not confirmation on this exact parcel.'
     ),

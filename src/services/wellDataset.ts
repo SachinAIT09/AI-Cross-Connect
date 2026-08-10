@@ -1,5 +1,5 @@
 import type { WellDatasetMatch, WellDatasetRecord } from '../types/assessment';
-import type { WellAccuracyClass } from '../types/wellDetermination';
+import type { WellAccuracyClass, WellStatusClass } from '../types/wellDetermination';
 import { isEsriPoint, queryArcGis } from './arcgis';
 import { fetchWithTimeout } from './http';
 
@@ -81,6 +81,23 @@ interface ArcGisFieldMap {
   useGeometry?: boolean;
   city?: string;
   county?: string;
+  /*
+   * Everything below was previously never requested, so the fields did not
+   * arrive and could not be surfaced. Each is optional because the five
+   * registries publish wildly different amounts: Ontario exposes seven fields
+   * in total and has none of these, while BC publishes over a hundred.
+   */
+  /** The registry's parcel identifier. Enables an identifier-based determination. */
+  apn?: string;
+  /** Permit, licence or completion-report number. */
+  permitId?: string;
+  /** Well condition. Only SFWMD publishes one among the ArcGIS providers. */
+  status?: string;
+  completedAt?: string;
+  useType?: string;
+  depth?: string;
+  /** Deep link to the registry's own record. */
+  sourceUrl?: string;
 }
 
 /**
@@ -90,8 +107,25 @@ interface ArcGisFieldMap {
  * logged wells and none of the UI is built to list them. What was wrong was
  * hiding it: the query asked for exactly this many and reported whatever came
  * back as the total.
+ *
+ * Configurable because 25 is right for a residential parcel and wrong for a
+ * dense urban block; `truncated` on the result is what keeps a capped answer
+ * honest at any value.
  */
-const RECORD_LIMIT = 25;
+export const DEFAULT_RECORD_LIMIT = 25;
+
+let recordLimit = DEFAULT_RECORD_LIMIT;
+
+export function setWellRecordLimit(limit: number): void {
+  if (!Number.isFinite(limit) || limit < 1) {
+    throw new Error(`Well record limit must be a positive number, received ${String(limit)}.`);
+  }
+  recordLimit = Math.floor(limit);
+}
+
+export function getWellRecordLimit(): number {
+  return recordLimit;
+}
 
 /** Records plus whether the registry had more to give. */
 interface QueryOutcome {
@@ -102,9 +136,24 @@ interface QueryOutcome {
 async function queryArcGisFeatureServer(
   queryUrl: string,
   fields: ArcGisFieldMap,
+  accuracyClass: WellAccuracyClass,
   { latitude, longitude, radiusMeters = DEFAULT_RADIUS_METERS }: WellLookupQuery
 ): Promise<QueryOutcome> {
-  const outFields = [fields.id, fields.latitude, fields.longitude, fields.city, fields.county]
+  const limit = recordLimit;
+  const outFields = [
+    fields.id,
+    fields.latitude,
+    fields.longitude,
+    fields.city,
+    fields.county,
+    fields.apn,
+    fields.permitId,
+    fields.status,
+    fields.completedAt,
+    fields.useType,
+    fields.depth,
+    fields.sourceUrl,
+  ]
     .filter(Boolean)
     .join(',');
 
@@ -113,7 +162,7 @@ async function queryArcGisFeatureServer(
     label: 'Well registry lookup',
     outFields,
     returnGeometry: fields.useGeometry === true,
-    resultRecordCount: RECORD_LIMIT + 1,
+    resultRecordCount: limit + 1,
     nearPoint: { latitude, longitude, distanceMeters: radiusMeters },
   });
 
@@ -137,16 +186,26 @@ async function queryArcGisFeatureServer(
       : typeof a[fields.longitude!] === 'number'
         ? (a[fields.longitude!] as number)
         : undefined;
+    const statusRaw = text(a, fields.status);
     return {
       id: String(a[fields.id] ?? ''),
-      city: fields.city && typeof a[fields.city] === 'string' ? (a[fields.city] as string) : undefined,
-      county: fields.county && typeof a[fields.county] === 'string' ? (a[fields.county] as string) : undefined,
+      city: text(a, fields.city),
+      county: text(a, fields.county),
       latitude: lat,
       longitude: lng,
       distanceMeters:
         lat !== undefined && lng !== undefined
           ? Math.round(haversineMeters(latitude, longitude, lat, lng))
           : undefined,
+      apn: text(a, fields.apn),
+      permitId: text(a, fields.permitId),
+      status: normaliseWellStatus(statusRaw),
+      statusRaw,
+      completedAt: isoDate(a[fields.completedAt ?? '']),
+      useType: text(a, fields.useType),
+      depthMeters: feetToMeters(a[fields.depth ?? '']),
+      sourceUrl: text(a, fields.sourceUrl),
+      accuracyClass,
     };
   });
 
@@ -157,8 +216,99 @@ async function queryArcGisFeatureServer(
    * whatever order the server happened to return. The extra row we asked for
    * is the evidence of truncation; it is not part of the answer.
    */
-  const truncated = records.length > RECORD_LIMIT;
-  return { records: truncated ? records.slice(0, RECORD_LIMIT) : records, truncated };
+  const truncated = records.length > limit;
+  return { records: truncated ? records.slice(0, limit) : records, truncated };
+}
+
+/** Reads an attribute as a trimmed string, or undefined when absent or blank. */
+function text(attributes: Record<string, unknown>, field: string | undefined): string | undefined {
+  if (!field) return undefined;
+  const value = attributes[field];
+  if (typeof value === 'string') return value.trim() || undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+/** ArcGIS date fields arrive as epoch milliseconds. */
+function isoDate(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value).toISOString();
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return undefined;
+}
+
+/**
+ * Depths are published in feet by every provider configured here.
+ *
+ * Converted on the way in so one unit reaches the UI and the export. A number
+ * whose unit depends on which registry produced it is the kind of field that
+ * silently becomes wrong the first time a sixth provider is added.
+ */
+const FEET_TO_METERS = 0.3048;
+
+function feetToMeters(value: unknown): number | undefined {
+  const feet = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(feet) || feet <= 0) return undefined;
+  return Math.round(feet * FEET_TO_METERS * 10) / 10;
+}
+
+/**
+ * Maps a registry's own status wording onto the shared vocabulary.
+ *
+ * The registries do not agree with each other — SFWMD says `Destroyed`, GWELLS
+ * says `Decommissioned` — so the raw string is always kept alongside. Anything
+ * unrecognised becomes `unknown` rather than being guessed at: three of the
+ * five providers publish no status at all, so `unknown` is the ordinary answer
+ * and must not read as a failure.
+ */
+/** Reads a GWELLS value as a trimmed string, or undefined. */
+function str(value: unknown): string | undefined {
+  if (typeof value === 'string') return value.trim() || undefined;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
+/** GWELLS publishes depths in feet, like the rest. */
+function metresOrUndefined(value: unknown): number | undefined {
+  const feet = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(feet) || feet <= 0) return undefined;
+  return Math.round(feet * FEET_TO_METERS * 10) / 10;
+}
+
+/**
+ * GWELLS' `coordinate_acquisition_code`, applied as a one-way downgrade.
+ *
+ * Codes A–C are surveyed or GPS-derived; the later codes descend through
+ * "digitized from a map" to "derived from a written description", which is not
+ * a coordinate a boundary test should be run against. Anything unrecognised
+ * leaves the provider class untouched rather than guessing in either direction.
+ */
+function downgradeForAcquisition(
+  providerClass: WellAccuracyClass,
+  code: string | undefined
+): WellAccuracyClass {
+  if (!code) return providerClass;
+  const c = code.trim().toUpperCase().charAt(0);
+  // H = derived from a description, I = unknown/no method recorded.
+  if (c === 'H' || c === 'I') return 'section_scale';
+  return providerClass;
+}
+
+function normaliseWellStatus(raw: string | undefined): WellStatusClass {
+  if (!raw) return 'unknown';
+  const v = raw.toLowerCase();
+  if (v.includes('destroy')) return 'destroyed';
+  if (v.includes('decommission') || v.includes('plug') || v.includes('abandon')) {
+    return 'decommissioned';
+  }
+  if (v.includes('propos') || v.includes('planned')) return 'proposed';
+  if (v.includes('inactive') || v.includes('unused') || v.includes('dormant')) return 'inactive';
+  if (v.includes('active') || v.includes('in use') || v.includes('operational')) return 'active';
+  return 'unknown';
 }
 
 /**
@@ -186,7 +336,25 @@ export const caOswcrProvider: WellDatasetProvider = {
   async lookup(query) {
     const { records, truncated } = await queryArcGisFeatureServer(
       'https://gis.water.ca.gov/arcgis/rest/services/Environment/i07_WellCompletionReports/FeatureServer/0/query',
-      { id: 'OBJECTID', latitude: 'DecimalLatitude', longitude: 'DecimalLongitude', city: 'City', county: 'CountyName' },
+      {
+        id: 'OBJECTID',
+        latitude: 'DecimalLatitude',
+        longitude: 'DecimalLongitude',
+        city: 'City',
+        county: 'CountyName',
+        // The field that makes this provider able to answer the on-parcel
+        // question at all, given its coordinates cannot.
+        apn: 'APN',
+        permitId: 'PermitNumber',
+        completedAt: 'DateWorkEnded',
+        useType: 'PlannedUseFormerUse',
+        depth: 'TotalCompletedDepth',
+        // NOTE: `WorkflowStatus` exists on this layer but describes the
+        // PROCESSING state of the report, not the condition of the well. It is
+        // deliberately not mapped to status — doing so would report a filing
+        // state as a well state.
+      },
+      caOswcrProvider.accuracy,
       query
     );
     return {
@@ -226,7 +394,19 @@ export const flSfwmdProvider: WellDatasetProvider = {
   async lookup(query) {
     const { records, truncated } = await queryArcGisFeatureServer(
       'https://services1.arcgis.com/sDAPyc2rGRn7vf9B/arcgis/rest/services/DBHydro_Wells_and_Boreholes/FeatureServer/0/query',
-      { id: 'STATION', latitude: 'LAT_DD', longitude: 'LON_DD', county: 'COUNTY' },
+      {
+        id: 'STATION',
+        latitude: 'LAT_DD',
+        longitude: 'LON_DD',
+        county: 'COUNTY',
+        // The only ArcGIS provider here that publishes a well condition.
+        status: 'STATUS',
+        permitId: 'WELL_ID',
+        useType: 'PURPOSES',
+        depth: 'DEPTH_DRILLED',
+        sourceUrl: 'WELL_URL',
+      },
+      flSfwmdProvider.accuracy,
       query
     );
     return {
@@ -274,7 +454,7 @@ export const bcGwellsProvider: WellDatasetProvider = {
       sw_long: String(longitude - dLng),
       ne_lat: String(latitude + dLat),
       ne_long: String(longitude + dLng),
-      limit: String(RECORD_LIMIT),
+      limit: String(recordLimit),
     });
 
     let json: { results?: Record<string, unknown>[]; count?: number };
@@ -292,18 +472,57 @@ export const bcGwellsProvider: WellDatasetProvider = {
       );
     }
 
+    /*
+     * GWELLS returns well over a hundred fields per record and this mapper used
+     * to read four of them. Everything below already arrived in the payload and
+     * was being discarded — including the well's condition, its decommission
+     * dates and its parcel identifier, which are the three things that matter
+     * most to a cross-connection determination.
+     */
     const records: WellDatasetRecord[] = (json.results ?? []).map((r) => {
       const lat = typeof r.latitude === 'number' ? r.latitude : undefined;
       const lng = typeof r.longitude === 'number' ? r.longitude : undefined;
+      const statusRaw = str(r.well_status);
+      /*
+       * A decommission date is harder evidence than the status string: GWELLS
+       * carries records whose status has not been updated but which have a
+       * decommission date on file. The date wins, and the raw status is still
+       * carried so the disagreement is visible rather than resolved silently.
+       */
+      const decommissionedAt = str(r.decommission_end_date) ?? str(r.decommission_start_date);
+      const status: WellStatusClass = decommissionedAt
+        ? 'decommissioned'
+        : normaliseWellStatus(statusRaw);
+
       return {
         id: String(r.well_tag_number ?? ''),
-        city: typeof r.city === 'string' ? r.city : undefined,
+        city: str(r.city),
         latitude: lat,
         longitude: lng,
         distanceMeters:
           lat !== undefined && lng !== undefined
             ? Math.round(haversineMeters(latitude, longitude, lat, lng))
             : undefined,
+        // BC's parcel identifier — the second of the two providers that can
+        // answer the on-parcel question without using the coordinate.
+        apn: str(r.legal_pid),
+        permitId: str(r.licence_number) ?? str(r.identification_plate_number),
+        status,
+        statusRaw: decommissionedAt
+          ? `${statusRaw ?? 'unstated'} (decommissioned ${decommissionedAt.slice(0, 10)})`
+          : statusRaw,
+        completedAt: str(r.construction_end_date),
+        useType: str(r.intended_water_use) ?? str(r.well_class),
+        depthMeters: metresOrUndefined(r.finished_well_depth ?? r.total_depth_drilled),
+        /*
+         * Per-record accuracy may only DOWNGRADE the provider's class. A record
+         * claiming a surveyed coordinate cannot promote itself past what the
+         * registry as a whole is trusted for.
+         */
+        accuracyClass: downgradeForAcquisition(
+          bcGwellsProvider.accuracy,
+          str(r.coordinate_acquisition_code)
+        ),
       };
     });
     records.sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity));
@@ -353,7 +572,17 @@ export const ontarioWwisProvider: WellDatasetProvider = {
   async lookup(query) {
     const { records, truncated } = await queryArcGisFeatureServer(
       'https://services.arcgis.com/QI0dObYawrKkuwDp/arcgis/rest/services/Ontario_Wells/FeatureServer/0/query',
-      { id: 'WELL_ID', useGeometry: true },
+      {
+        id: 'WELL_ID',
+        useGeometry: true,
+        // The whole of what this layer publishes. There is no status, no use
+        // type, no permit and no parcel identifier to request — seven fields
+        // exist and these are the ones that mean anything here.
+        permitId: 'BOREHOLEID',
+        completedAt: 'COMPLETED',
+        depth: 'DEPTH',
+      },
+      ontarioWwisProvider.accuracy,
       query
     );
     return {
@@ -393,7 +622,18 @@ export const nyDecProvider: WellDatasetProvider = {
   async lookup(query) {
     const { records, truncated } = await queryArcGisFeatureServer(
       'https://services6.arcgis.com/DZHaqZm9cxOD4CWM/arcgis/rest/services/Water_Wells/FeatureServer/28/query',
-      { id: 'OBJECTID', county: 'COUNTY', useGeometry: true },
+      {
+        id: 'WELL_NO',
+        county: 'COUNTY',
+        useGeometry: true,
+        // No status and no completion date on this layer; WELLTYPE is the use
+        // (Domestic, irrigation, …) and RPTURL links the filed report, which is
+        // the strongest piece of evidence any of the five providers offers.
+        useType: 'WELLTYPE',
+        depth: 'DEPTH',
+        sourceUrl: 'RPTURL',
+      },
+      nyDecProvider.accuracy,
       query
     );
     return {

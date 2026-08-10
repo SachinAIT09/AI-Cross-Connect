@@ -1,6 +1,7 @@
 import type { AssessmentFindings, PropertyImage, WellDatasetMatch } from '../types/assessment';
 import { emptyReviews } from '../types/assessment';
 import type { PropertyRecord } from '../types/platform';
+import type { WellStatusFilter } from '../types/wellDetermination';
 import type { RiskResult } from '../utils/risk';
 import { assessRisk } from '../utils/risk';
 import { Cancelled } from '../utils/concurrency';
@@ -8,6 +9,8 @@ import type { ImageryKind } from './imagery';
 import { fetchImagery, retrievalBlockedReason } from './imagery';
 import { analyzePropertyImages } from './vision';
 import { resolveWellProvider } from './wellDataset';
+import type { WellContainmentSummary } from './wellFusion';
+import { resolveWellContainment } from './wellFusion';
 
 /**
  * One parcel, assessed end to end, with no UI attached.
@@ -44,6 +47,8 @@ export interface AssessmentRunResult {
   imageCount: number;
   findings: AssessmentFindings;
   wellMatch: WellDatasetMatch | null;
+  /** The on-parcel determinations. Null when the registry never ran. */
+  containment: WellContainmentSummary | null;
   risk: RiskResult;
   /**
    * Degradations that did not stop the run — a registry that was unreachable,
@@ -59,6 +64,8 @@ export interface AssessmentRunOptions {
   signal?: AbortSignal;
   /** Overrides the parcel's own region. Omit to use `property.wellProviderKey`. */
   wellProviderKey?: string;
+  /** Which well conditions count. Defaults to accept-all — see wellDetermination. */
+  statusFilter?: WellStatusFilter;
 }
 
 const IMAGERY_KINDS: readonly ImageryKind[] = ['street_view', 'satellite'];
@@ -86,7 +93,8 @@ export async function runAssessment(
    */
   const registryPromise = lookupRegistry(
     property,
-    options.wellProviderKey ?? property.wellProviderKey
+    options.wellProviderKey ?? property.wellProviderKey,
+    options.statusFilter
   );
   const imageryPromise = retrieveImagery(property);
 
@@ -123,7 +131,7 @@ export async function runAssessment(
   const risk = assessRisk({
     findings,
     reviews: emptyReviews(),
-    wellMatch: registry.match,
+    containment: registry.containment,
     cis: property.cis,
     consumption: property.consumption,
   });
@@ -134,6 +142,7 @@ export async function runAssessment(
     imageCount: imagery.images.length,
     findings,
     wellMatch: registry.match,
+    containment: registry.containment,
     risk,
     warnings,
   };
@@ -148,17 +157,50 @@ export async function runAssessment(
  */
 async function lookupRegistry(
   property: PropertyRecord,
-  providerKey: string
-): Promise<{ match: WellDatasetMatch | null; warnings: string[] }> {
+  providerKey: string,
+  statusFilter: WellStatusFilter | undefined
+): Promise<{
+  match: WellDatasetMatch | null;
+  containment: WellContainmentSummary | null;
+  warnings: string[];
+}> {
+  const provider = resolveWellProvider(providerKey);
   try {
-    const match = await resolveWellProvider(providerKey).lookup({
+    const match = await provider.lookup({
       latitude: property.latitude,
       longitude: property.longitude,
     });
-    return { match, warnings: [] };
+
+    /*
+     * The registry answers "what is nearby". Fusion answers "is any of it on
+     * THIS parcel", which is the question the risk engine is allowed to act on.
+     * A failure here degrades to no containment rather than failing the parcel:
+     * an unreachable assessor must not read as "no well".
+     */
+    let containment: WellContainmentSummary | null = null;
+    const containmentWarnings: string[] = [];
+    try {
+      containment = await resolveWellContainment({
+        property: {
+          latitude: property.latitude,
+          longitude: property.longitude,
+          parcelNumber: property.parcelNumber || null,
+        },
+        provider,
+        match,
+        statusFilter,
+      });
+    } catch (err) {
+      containmentWarnings.push(
+        messageOf(err, 'the parcel boundary could not be resolved; on-parcel status is undetermined')
+      );
+    }
+
+    return { match, containment, warnings: containmentWarnings };
   } catch (err) {
     return {
       match: null,
+      containment: null,
       warnings: [messageOf(err, 'the well registry could not be reached')],
     };
   }
