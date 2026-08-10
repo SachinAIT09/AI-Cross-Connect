@@ -91,8 +91,7 @@ export interface RiskRuleInputs {
  * — an unresolved question is not a negative finding.
  */
 function determinedOnParcelWell(containment: WellContainmentSummary | null) {
-  if (!containment) return null;
-  return containment.onParcel[0] ?? null;
+  return containment?.onParcel?.[0] ?? null;
 }
 
 /**
@@ -164,12 +163,12 @@ export function evaluateRiskRules({
    * whenever the registry had run, which asserted a determination that was
    * never performed, on a sentence that goes into a filed determination.
    */
-  const registryQueried = containment !== null;
-  const containmentSettled =
-    containment !== null && containment.overall === 'off_parcel';
+  // Truthiness, not `!== null`: a caller may omit the field entirely, and an
+  // undefined containment must read as 'never determined', not crash.
+  const registryQueried = Boolean(containment);
+  const containmentSettled = containment?.overall === 'off_parcel';
   const containmentUnresolved =
-    containment !== null &&
-    (containment.overall === 'undetermined' || containment.overall === 'ambiguous');
+    containment?.overall === 'undetermined' || containment?.overall === 'ambiguous';
   const imageryQueried = findings?.wells.analysed ?? false;
   /*
    * An UNRESOLVED containment dominates every other negative.
